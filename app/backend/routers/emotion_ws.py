@@ -4,13 +4,9 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from uuid import UUID
 import asyncio
-import copy
-import dataclasses
-import json
 import logging
 import os
 import random
-import time
 from contextlib import suppress
 
 from sqlalchemy.exc import IntegrityError
@@ -31,12 +27,6 @@ from app.backend.services.judge_service import (
     attach_memo,
     build_progress_memo,
     run_judge,
-)
-from app.backend.services.convo_flow import (
-    DEFAULT_MAX_TURNS as CONVO_DEFAULT_MAX_TURNS,
-    ConvoFlow,
-    format_memo,
-    is_flow_enabled,
 )
 from app.backend.services.llm_service import get_backend_llm_info, stream_noa_response
 from app.backend.services.ws_protocol import (
@@ -124,11 +114,6 @@ class WSConfig:
     MIN_CLOSE_ORDER: int = int(os.getenv("MIN_CLOSE_ORDER", "16"))
     # 판단기(진행 메모) 사용 여부. 끄면 노아가 메모 없이 응답한다.
     JUDGE_ENABLED: bool = os.getenv("JUDGE_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
-    # 대화 흐름 상태 기계(짚기 1회, 깊이 2회, 정리/마무리 단계 등). 끄면 판단기 결과를 매 턴 그대로 메모로 바꾼다.
-    CONVO_FLOW_ENABLED: bool = is_flow_enabled()
-    CONVO_MAX_TURNS: int = CONVO_DEFAULT_MAX_TURNS
-    # 턴마다 남기는 판단 로그에 판단 원본/메모 내용(사용자 말이 섞임)을 넣을지. 끄면 단계/플래그만 남긴다.
-    JUDGE_LOG_DETAIL: bool = os.getenv("JUDGE_LOG_DETAIL", "true").strip().lower() not in ("0", "false", "no", "off")
     # 세션 오픈 직후 서버가 먼저 인사 메시지를 보내기 전 대기하는 시간(초).
     # 곧바로 뜨는 느낌보다 자연스러운 텀을 주기 위함.
     GREETING_DELAY_MIN_SEC: float = float(os.getenv("GREETING_DELAY_MIN_SEC", "1.0"))
@@ -162,9 +147,8 @@ class _EmotionWSHandler:
         self.shutdown = asyncio.Event()
         self.recommend_fuse_tripped = False
         self.activity_fired = False
-        # 대화 흐름 상태(연결 하나 = 세션 하나라서 연결 단위로 들고 있는다).
-        # 판단기가 확인한 카드 항목도 여기(flow.covered)에 쌓이고, 재접속하면 새 세션이라 비워진다.
-        self.flow = ConvoFlow(max_turns=CFG.CONVO_MAX_TURNS)
+        # 판단기가 지금까지 확인한 카드 항목(연결 단위 메모리, 재접속 시 판단기가 대화에서 다시 채운다)
+        self.judge_covered: set[str] = set()
         self.auth_user_id = None
         self.outbound: OutboundWSChannel | None = None
         self.send_task: asyncio.Task | None = None
@@ -241,99 +225,31 @@ class _EmotionWSHandler:
 
     # ── 판단기 ─────────────────────────────────────────────────────────
 
-    async def _run_judge(self, judge_prompt: str, judge_convo: list[tuple[str, str]]):
-        """판단기 호출(실패·타임아웃은 None). 어떤 예외도 밖으로 내지 않는다."""
-        try:
-            return await asyncio.wait_for(
-                asyncio.to_thread(
-                    run_judge,
-                    judge_prompt,
-                    judge_convo,
-                    frozenset(self.flow.covered),
-                    frozenset(self.flow.asked),
-                    self.flow.judge_remaining(),
-                ),
-                timeout=JUDGE_TIMEOUT_SEC + 2,
-            )
-        except Exception as e:
-            logger.warning(
-                "WS judge skipped | session_id=%s error=%s: %s",
-                self.session_id,
-                type(e).__name__,
-                safe_str(e),
-            )
-            return None
-
-    def _log_judge_turn(self, *, elapsed_ms: int, result, detail: str, memo: str) -> None:
-        """턴마다 판단 결과와 진행 메모를 남긴다(확인·공유용). 사용자 말이 섞이므로 내용은 설정으로 끈다."""
-        base = (
-            f"WS judge turn | session_id={self.session_id} user_count={self.flow.user_count} "
-            f"judge={'ok' if result is not None else 'FAILED'} ms={elapsed_ms} {detail}"
-        )
-        if CFG.JUDGE_LOG_DETAIL:
-            raw = (
-                {k: v for k, v in dataclasses.asdict(result).items() if v not in ("", False, (), [])}
-                if result is not None
-                else {}
-            )
-            logger.info(
-                "%s | judge_json=%s | memo=%s",
-                base,
-                mask_preview(json.dumps(raw, ensure_ascii=False), 600),
-                mask_preview(memo, 600),
-            )
-        else:
-            logger.info(base)
-
     async def _build_progress_memo(
-        self,
-        judge_convo: list[tuple[str, str]],
-        user_order: int,
-        user_text: str,
+        self, judge_convo: list[tuple[str, str]], user_order: int
     ) -> tuple[str, bool]:
-        """(진행 메모 한 줄, 서버가 이번 턴에 세션을 끝낼지). 어떤 실패도 ("", False)로 폴백한다."""
+        """(진행 메모, 마무리 지시 여부). 어떤 실패도 ("", False)로 폴백한다."""
         if not CFG.JUDGE_ENABLED:
             return "", False
         try:
             judge_prompt = get_judge_prompt()
+            result = await asyncio.wait_for(
+                asyncio.to_thread(
+                    run_judge, judge_prompt, judge_convo, frozenset(self.judge_covered)
+                ),
+                timeout=JUDGE_TIMEOUT_SEC + 2,
+            )
         except Exception as e:
-            logger.warning("WS judge prompt load failed | %s", safe_str(e))
+            logger.warning("WS judge skipped | %s", safe_str(e))
             return "", False
-        if not judge_prompt:
+        if result is None:
             return "", False
-
-        started = time.perf_counter()
-        result = await self._run_judge(judge_prompt, judge_convo)
-        elapsed_ms = int((time.perf_counter() - started) * 1000)
-        if result is not None and result.risk:
+        self.judge_covered.update(result.covered)
+        if result.risk:
             logger.warning("WS judge risk flagged | session_id=%s", self.session_id)
-
-        if not CFG.CONVO_FLOW_ENABLED:
-            # 구형 경로: 판단 결과를 매 턴 그대로 메모로 바꾼다.
-            if result is None:
-                self._log_judge_turn(elapsed_ms=elapsed_ms, result=None, detail="flow=off", memo="")
-                return "", False
-            self.flow.covered.update(result.covered)
-            memo = build_progress_memo(result, add_emoji=(user_order // 2) % 3 == 0)
-            self._log_judge_turn(elapsed_ms=elapsed_ms, result=result, detail="flow=off", memo=memo)
-            return memo, result.wants_close
-
-        last_noah = ""
-        if len(judge_convo) >= 2 and judge_convo[-2][0] == "assistant":
-            last_noah = judge_convo[-2][1]
-        backup = copy.deepcopy(self.flow)
-        try:
-            decision = self.flow.decide(result, user_text, last_noah)
-        except Exception:
-            # 흐름 규칙의 버그가 채팅을 막지 않게 한다(이 턴은 메모 없이 진행, 상태는 되돌린다).
-            logger.exception("WS convo flow failed | session_id=%s", self.session_id)
-            self.flow = backup
-            return "", False
-        memo = format_memo(decision.memo)
-        self._log_judge_turn(
-            elapsed_ms=elapsed_ms, result=result, detail=decision.log_line(), memo=memo
-        )
-        return memo, decision.ending
+        # 이모지는 3턴에 한 번만 권한다.
+        memo = build_progress_memo(result, add_emoji=(user_order // 2) % 3 == 0)
+        return memo, result.wants_close
 
     # ── 사용자 메시지(MSG_MESSAGE) 처리 ────────────────────────────────
 
@@ -387,9 +303,9 @@ class _EmotionWSHandler:
             await self.guard_send({"type": "error", "message": f"prompt_failed: {safe_str(e)}"})
             return False
 
-        # 턴이 버려지면(스트림 실패·저장 실패) 흐름 상태도 이 턴 이전으로 되돌린다.
-        flow_backup = copy.deepcopy(self.flow)
-        close_ordered = False
+        # 노아 응답 전에 판단기가 대화 전체를 보고 진행 메모를 만든다(실패 시 메모 없이 진행).
+        memo, close_ordered = await self._build_progress_memo(judge_convo, user_order)
+        convo = attach_memo(convo, memo)
 
         assistant_chunks: list[str] = []
         close_filter = StreamingConfirmCloseFilter()
@@ -433,15 +349,8 @@ class _EmotionWSHandler:
             end_by_token = close_filter.end_detected
 
         stream_failed_reason: str | None = None
-        # 판단기는 노아 응답 앞에서 길게는 수십 초 걸릴 수 있어, 클라이언트가 입력 중 표시를 띄울 수
-        # 있도록 message_start를 판단기 호출 전에 보낸다.
         await self.guard_send(EmotionMessageResponse(type="message_start").model_dump())
         try:
-            # 노아 응답 전에 판단기가 대화 전체를 보고 진행 메모를 만든다(실패 시 메모 없이 진행).
-            memo, close_ordered = await self._build_progress_memo(
-                judge_convo, user_order, user_text
-            )
-            convo = attach_memo(convo, memo)
             await asyncio.wait_for(_consume_stream(), timeout=CFG.LLM_STREAM_TIMEOUT)
         except asyncio.TimeoutError:
             stream_failed_reason = "stream_timeout"
@@ -451,15 +360,12 @@ class _EmotionWSHandler:
             await self.guard_send(EmotionMessageResponse(type="message_end").model_dump())
 
         if stream_failed_reason:
-            self.flow = flow_backup
             await self.guard_send({"type": "error", "message": stream_failed_reason, "turn_dropped": True})
             return False
 
-        # 서버(판단기+대화 흐름)가 끝내기로 정한 턴이면 노아가 토큰을 빠뜨려도 끝낸다.
-        # 그 외에 [[CONFIRM_CLOSE]]가 너무 이른 단계에서 감지되면 LLM 오발생으로 보고 종료를 억제한다.
-        if close_ordered:
-            end_by_token = True
-        elif end_by_token and user_order < CFG.MIN_CLOSE_ORDER:
+        # [[CONFIRM_CLOSE]]는 STEP 12(마무리)에서만 유효.
+        # 너무 이른 단계에서 감지되면 LLM 오발생으로 판단해 세션 종료를 억제한다.
+        if end_by_token and user_order < CFG.MIN_CLOSE_ORDER and not close_ordered:
             logger.warning(
                 "WS [[CONFIRM_CLOSE]] suppressed at early turn | user_order=%s min=%s",
                 user_order,
@@ -469,7 +375,6 @@ class _EmotionWSHandler:
 
         assistant_text = "".join(assistant_chunks).strip()
         if not assistant_text:
-            self.flow = flow_backup
             await self.guard_send({"type": "error", "message": "empty_assistant_response", "turn_dropped": True})
             return False
 
@@ -484,12 +389,10 @@ class _EmotionWSHandler:
                 add_activity_marker=want_activity,
             )
         except TurnLimitReached:
-            self.flow = flow_backup
             await self.guard_send({"type": "limit", "message": "max turns reached"})
             return False
         except Exception:
             logger.exception("WS assistant-step commit failed")
-            self.flow = flow_backup
             await self.guard_send({"type": "error", "message": "server_error:assistant_step_commit"})
             return False
 

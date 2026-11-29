@@ -23,17 +23,6 @@ except ImportError:  # pragma: no cover
         pass
 
 
-# temperature를 받지 않는 추론 계열 모델 접두사. 새 세대(gpt-6 등)도 같은 제약을 갖는 것으로 본다.
-_REASONING_MODEL_PREFIXES = ("gpt-5", "gpt-6", "o3", "o4")
-
-# 접두사로는 못 알아본 모델이 temperature를 거절하면 여기에 기억해 다음 호출부터 temperature를 빼고 보낸다.
-_TEMPERATURE_REJECTED_MODELS: set[str] = set()
-
-
-def _is_temperature_rejection(exc: Exception) -> bool:
-    return "temperature" in str(exc).lower()
-
-
 @dataclass(frozen=True)
 class _ResolvedOptions:
     model: str
@@ -181,7 +170,7 @@ class OpenAIProvider(LLMProvider):
         }
         if options.max_tokens > 0:
             params["max_output_tokens"] = options.max_tokens
-        if self._accepts_temperature(model):
+        if not self._is_reasoning_model(model):
             params["temperature"] = options.temperature
 
         try:
@@ -270,7 +259,7 @@ class OpenAIProvider(LLMProvider):
         }
         if options.max_tokens > 0:
             params["max_output_tokens"] = options.max_tokens
-        if self._accepts_temperature(model):
+        if not self._is_reasoning_model(model):
             params["temperature"] = options.temperature
 
         with client.responses.stream(**params) as stream:
@@ -340,28 +329,18 @@ class OpenAIProvider(LLMProvider):
             kwargs["max_completion_tokens"] = options.max_tokens
         if response_format is not None:
             kwargs["response_format"] = response_format
-        if self._accepts_temperature(model):
+        if not self._is_reasoning_model(model):
             kwargs["temperature"] = options.temperature
 
-        # 400 거절 사유 하나씩 고쳐 가며 재시도한다(temperature, max_completion_tokens).
-        # 같은 사유로 두 번 거절되는 일은 없으므로 각각 최대 한 번만 시도한다.
-        for _ in range(3):
-            try:
-                return client.chat.completions.create(**kwargs)
-            except BadRequestError as exc:
-                if "temperature" in kwargs and _is_temperature_rejection(exc):
-                    logger.warning(
-                        "OpenAI rejected temperature for %s; retrying without it", model
-                    )
-                    _TEMPERATURE_REJECTED_MODELS.add(model)
-                    kwargs.pop("temperature", None)
-                elif "max_completion_tokens" in kwargs and "max_completion_tokens" in str(exc):
-                    kwargs.pop("max_completion_tokens", None)
-                    if options.max_tokens > 0:
-                        kwargs["max_tokens"] = options.max_tokens
-                else:
-                    raise
-        return client.chat.completions.create(**kwargs)
+        try:
+            return client.chat.completions.create(**kwargs)
+        except BadRequestError as exc:
+            if "max_completion_tokens" not in str(exc):
+                raise
+            kwargs.pop("max_completion_tokens", None)
+            if options.max_tokens > 0:
+                kwargs["max_tokens"] = options.max_tokens
+            return client.chat.completions.create(**kwargs)
 
     def _parse_json_response(self, response: Any) -> JSONValue:
         raw_text = self._extract_response_text(response).strip()
@@ -469,9 +448,4 @@ class OpenAIProvider(LLMProvider):
 
     def _is_reasoning_model(self, model: str) -> bool:
         normalized = (model or "").lower()
-        return normalized.startswith(_REASONING_MODEL_PREFIXES)
-
-    def _accepts_temperature(self, model: str) -> bool:
-        if self._is_reasoning_model(model):
-            return False
-        return model not in _TEMPERATURE_REJECTED_MODELS
+        return normalized.startswith("gpt-5") or normalized.startswith("o4") or normalized.startswith("o3")
