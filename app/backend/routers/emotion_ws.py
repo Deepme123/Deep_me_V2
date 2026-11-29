@@ -4,9 +4,12 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from uuid import UUID
 import asyncio
+import dataclasses
+import json
 import logging
 import os
 import random
+import time
 from contextlib import suppress
 
 from sqlalchemy.exc import IntegrityError
@@ -122,8 +125,9 @@ class WSConfig:
     MIN_CLOSE_ORDER: int = int(os.getenv("MIN_CLOSE_ORDER", "16"))
     # 판단기(진행 메모) 사용 여부. 끄면 노아가 메모 없이 응답한다.
     JUDGE_ENABLED: bool = os.getenv("JUDGE_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
-    # 매 턴 흐름 단계와 진행 메모를 info 로그로 남긴다(데모 1.2 검증용).
-    FLOW_MEMO_LOG: bool = os.getenv("FLOW_MEMO_LOG", "false").strip().lower() in ("1", "true", "yes", "on")
+    # 매 턴 판단 결과(JSON)와 진행 메모 내용을 info 로그에 남긴다(검증·공유용). 사용자 말이 섞이므로
+    # 끄면 단계·플래그·소요 시간만 남는다. 단계 요약 로그(WS flow)는 항상 남는다.
+    FLOW_MEMO_LOG: bool = os.getenv("FLOW_MEMO_LOG", "true").strip().lower() in ("1", "true", "yes", "on")
     # 세션 오픈 직후 서버가 먼저 인사 메시지를 보내기 전 대기하는 시간(초).
     # 곧바로 뜨는 느낌보다 자연스러운 텀을 주기 위함.
     GREETING_DELAY_MIN_SEC: float = float(os.getenv("GREETING_DELAY_MIN_SEC", "1.0"))
@@ -248,19 +252,47 @@ class _EmotionWSHandler:
         except Exception as e:
             logger.warning("WS flow state save failed | %s", safe_str(e))
 
+    def _log_flow_turn(self, *, elapsed_ms: int, result, decision: FlowDecision, user_count: int) -> None:
+        """턴마다 판단 결과와 진행 메모를 남긴다(실패율·소요 시간 확인용)."""
+        base = (
+            f"WS flow | session_id={self.session_id} user_count={user_count} "
+            f"judge={'ok' if result is not None else 'FAILED'} ms={elapsed_ms} "
+            f"stage={decision.stage} flow={decision.state.get('flow')} "
+            f"close={decision.force_close} note={decision.note or '-'} "
+            f"dropped={','.join(decision.dropped) or '-'}"
+        )
+        if not CFG.FLOW_MEMO_LOG:
+            logger.info(base)
+            return
+        raw = (
+            {k: v for k, v in dataclasses.asdict(result).items() if v not in ("", False, (), [])}
+            if result is not None
+            else {}
+        )
+        logger.info(
+            "%s | judge_json=%s | memo=%s",
+            base,
+            mask_preview(json.dumps(raw, ensure_ascii=False), 600),
+            mask_preview(decision.memo, 600),
+        )
+
     async def _build_progress_memo(
         self,
         judge_convo: list[tuple[str, str]],
-        user_order: int,
         flow_state: dict,
         *,
         include_context: bool = False,
     ) -> FlowDecision:
-        """판단기 → 흐름 상태 갱신 → 진행 메모. 어떤 실패도 메모 없음(상태 유지)으로 폴백한다."""
+        """판단기 → 흐름 상태 갱신 → 진행 메모. 판단기가 실패해도 서버 규칙은 돌고,
+        흐름 계산 자체가 실패하면 메모 없음(상태 유지)으로 폴백한다."""
         if not CFG.JUDGE_ENABLED:
             return FlowDecision("", flow_state)
+        started = time.perf_counter()
+        result = None
         try:
             judge_prompt = get_judge_prompt()
+            if not judge_prompt:
+                return FlowDecision("", flow_state)  # 프롬프트가 없으면 판단기는 꺼진 것으로 본다.
             result = await asyncio.wait_for(
                 asyncio.to_thread(
                     run_judge,
@@ -273,26 +305,36 @@ class _EmotionWSHandler:
                 timeout=JUDGE_TIMEOUT_SEC + 2,
             )
         except Exception as e:
-            logger.warning("WS judge skipped | %s", safe_str(e))
-            return FlowDecision("", flow_state)
+            logger.warning(
+                "WS judge skipped | session_id=%s error=%s: %s",
+                self.session_id,
+                type(e).__name__,
+                safe_str(e),
+            )
+            result = None
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
         if result is not None and result.risk:
             logger.warning("WS judge risk flagged | session_id=%s", self.session_id)
-        # 이모지는 3턴에 한 번만 권한다.
-        decision = build_flow_memo(
-            flow_state,
-            result,
-            count_user_messages(judge_convo),
-            add_emoji=(user_order // 2) % 3 == 0,
-            include_context=include_context,
-        )
-        if CFG.FLOW_MEMO_LOG:
-            logger.info(
-                "WS flow | session_id=%s stage=%s flow=%s memo=%s",
-                self.session_id,
-                decision.stage,
-                decision.state.get("flow"),
-                decision.memo,
+
+        user_count = count_user_messages(judge_convo)
+        user_text = judge_convo[-1][1] if judge_convo and judge_convo[-1][0] == "user" else ""
+        last_noah = judge_convo[-2][1] if len(judge_convo) >= 2 and judge_convo[-2][0] == "assistant" else ""
+        try:
+            decision = build_flow_memo(
+                flow_state,
+                result,
+                user_count,
+                user_text=user_text,
+                last_noah_text=last_noah,
+                include_context=include_context,
             )
+        except Exception:
+            # 흐름 규칙의 버그가 채팅을 막지 않게 한다(이 턴은 메모 없이 진행, 상태는 그대로).
+            logger.exception("WS flow decide failed | session_id=%s", self.session_id)
+            return FlowDecision("", flow_state)
+        self._log_flow_turn(
+            elapsed_ms=elapsed_ms, result=result, decision=decision, user_count=user_count
+        )
         return decision
 
     # ── 사용자 메시지(MSG_MESSAGE) 처리 ────────────────────────────────
@@ -352,18 +394,12 @@ class _EmotionWSHandler:
             await self.guard_send({"type": "error", "message": f"prompt_failed: {safe_str(e)}"})
             return False
 
-        # 노아 응답 전에 판단기가 대화 전체를 보고 진행 메모를 만든다(실패 시 메모 없이 진행).
-        decision = await self._build_progress_memo(
-            judge_convo,
-            user_order,
-            flow_state,
-            # 판단기 이력이 노아 이력보다 길면 노아는 앞부분을 못 본다.
-            include_context=len(judge_convo) > len(convo),
-        )
-        close_ordered = decision.close_ordered
-        convo = attach_memo(convo, decision.memo)
-        # 노아 답 다듬기: 메모가 이모지를 권하지 않은 턴엔 이모지를 빼고, 권한 턴엔 하나만 남긴다.
-        polisher = ReplyPolisher(max_emoji=1 if "이모지 하나" in decision.memo else 0)
+        # 판단기 결과로 정해지는 값들. 판단기는 스트림 시작 후(message_start 뒤)에 돌기 때문에
+        # 스트림 함수는 이 변수를 호출 시점에 읽는다.
+        close_ordered = False
+        force_close = False
+        decision = FlowDecision("", flow_state)
+        polisher = ReplyPolisher(max_emoji=0)
 
         assistant_chunks: list[str] = []
         close_filter = StreamingConfirmCloseFilter()
@@ -407,8 +443,22 @@ class _EmotionWSHandler:
             end_by_token = close_filter.end_detected
 
         stream_failed_reason: str | None = None
+        # 판단기는 노아 응답 앞에서 길게는 수십 초 걸릴 수 있어, 클라이언트가 입력 중 표시를 띄울 수
+        # 있도록 message_start를 판단기 호출 전에 보낸다.
         await self.guard_send(EmotionMessageResponse(type="message_start").model_dump())
         try:
+            # 노아 응답 전에 판단기가 대화 전체를 보고 진행 메모를 만든다(실패해도 서버 규칙으로 진행).
+            decision = await self._build_progress_memo(
+                judge_convo,
+                flow_state,
+                # 판단기 이력이 노아 이력보다 길면 노아는 앞부분을 못 본다.
+                include_context=len(judge_convo) > len(convo),
+            )
+            close_ordered = decision.close_ordered
+            force_close = decision.force_close
+            convo = attach_memo(convo, decision.memo)
+            # 노아 답 다듬기: 메모가 이모지를 권하지 않은 턴엔 이모지를 빼고, 권한 턴엔 하나만 남긴다.
+            polisher = ReplyPolisher(max_emoji=1 if "이모지 하나" in decision.memo else 0)
             await asyncio.wait_for(_consume_stream(), timeout=CFG.LLM_STREAM_TIMEOUT)
         except asyncio.TimeoutError:
             stream_failed_reason = "stream_timeout"
@@ -431,7 +481,7 @@ class _EmotionWSHandler:
             )
             end_by_token = False
         # 끝인사 턴은 노아가 토큰을 빠뜨려도 답을 보낸 뒤 서버가 종료한다.
-        if decision.force_close:
+        if force_close:
             end_by_token = True
 
         assistant_text = "".join(assistant_chunks).strip()
