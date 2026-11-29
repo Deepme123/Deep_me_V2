@@ -145,15 +145,16 @@ def test_accept_enters_deep_and_asks_remaining_item():
         st, JudgeResult(accept="예", covered=("상황",), ask_item="감정", ask="그때 어땠어"), 5
     )
     assert d.state["flow"] == "단계" and d.state["deep_at"] == 5
-    assert d.memo == "[진행 메모: 물어볼 것: 그때 어땠어]"
+    assert "물어볼 것: 그때 어땠어" in d.memo
     assert d.state["asked"] == ["감정"]
-    assert remaining_items(d.state) == ["생각", "기준", "대처행동"]
+    # 몸 반응은 판단기가 고를 수 있는 남은 항목이다(마무리 판정엔 안 쓴다).
+    assert remaining_items(d.state) == ["신체반응", "생각", "기준", "대처행동"]
 
 
 def test_ask_for_item_not_remaining_is_ignored():
     st = {**default_flow_state(), "flow": "단계", "deep_at": 5, "covered": ["상황"]}
     d = build_flow_memo(st, JudgeResult(ask_item="상황", ask="q", thread="t"), 6)
-    assert "물어볼 것" not in d.memo and "더 들어가 볼 것: t" in d.memo
+    assert "물어볼 것" not in d.memo and "이어갈 거리: t" in d.memo
 
 
 def _run_wrap(state, start_count):
@@ -174,7 +175,7 @@ def test_all_required_items_touched_starts_wrap_in_order_and_closes():
         "asked": ["기준"],
     }
     first = build_flow_memo(st, JudgeResult(covered=("대처행동",)), 8)
-    assert first.memo == f"[진행 메모: 이번에 할 것: {WRAP_GOAL['핵심']}]"
+    assert first.memo == f"[진행 메모: 이번에 할 것: {WRAP_GOAL['핵심']} / 이모지 없음]"
     stages, last = _run_wrap(st | {"covered": st["covered"] + ["대처행동"]}, 8)
     assert stages == [f"마무리:{w}" for w in WRAP_ORDER]
     assert last.memo.endswith("/ 대화 종료]")
@@ -184,7 +185,7 @@ def test_all_required_items_touched_starts_wrap_in_order_and_closes():
 
 def test_deep_times_out_after_nine_turns():
     st = {**default_flow_state(), "flow": "단계", "deep_at": 5}
-    assert build_flow_memo(st, JudgeResult(), 13).stage == "정리"
+    assert build_flow_memo(st, JudgeResult(), 13).stage == "이어가기"
     assert build_flow_memo(st, JudgeResult(), 14).stage == "마무리:핵심"
 
 
@@ -192,14 +193,20 @@ def test_declining_wrap_before_goodbye_returns_to_free():
     st = {**default_flow_state(), "flow": "단계", "wrap": list(WRAP_ORDER), "wrap_idx": 4}
     d = build_flow_memo(st, JudgeResult(end_ok="아니오", thread="t"), 15)
     assert not d.force_close and d.state["flow"] == "자유" and d.state["wrap"] is None
-    assert "대화 종료" not in d.memo
+    assert d.state["end_refusals"] == 1
+    assert "대화 종료" not in d.memo and "아직 끝내지 않기" in d.memo
 
 
-def test_risk_or_judge_failure_keeps_state_and_no_memo():
+def test_risk_keeps_state_and_no_memo():
     st = {**default_flow_state(), "flow": "단계", "deep_at": 5}
-    for r in (None, JudgeResult(risk=True, ask_item="감정", ask="q", covered=("감정",))):
-        d = build_flow_memo(st, r, 6)
-        assert d.memo == "" and d.state == normalize_flow_state(st)
+    risk = JudgeResult(risk=True, ask_item="감정", ask="q", covered=("감정",))
+    d = build_flow_memo(st, risk, 6)
+    assert d.memo == "" and d.state == normalize_flow_state(st)
+
+
+def test_judge_failure_still_runs_server_rules():
+    d = build_flow_memo(default_flow_state(), None, 1, user_text="안녕")
+    assert "인사에 반갑게" in d.memo and d.stage == "첫 말"
 
 
 def test_normalize_flow_state_repairs_garbage():
@@ -212,9 +219,9 @@ def test_flow_memo_context_only_when_requested():
     r = JudgeResult(context="팀장이 일 던짐", thread="t")
     assert "팀장" not in js.build_flow_memo(None, r, 1).memo
     memo = js.build_flow_memo(None, r, 1, include_context=True).memo
-    assert memo == f"[진행 메모: {js.CONTEXT_LABEL}: 팀장이 일 던짐 / 더 들어가 볼 것: t]"
-    only = js.build_flow_memo(None, JudgeResult(context="c"), 1, include_context=True)
-    assert only.memo == f"[진행 메모: {js.CONTEXT_LABEL}: c]"
+    assert memo.startswith(f"[진행 메모: {js.CONTEXT_LABEL}: 팀장이 일 던짐 / 이번에 할 것:")
+    only = js.build_flow_memo(None, JudgeResult(context="c"), 2, include_context=True)
+    assert only.memo == f"[진행 메모: {js.CONTEXT_LABEL}: c / 이모지 하나]"
 
 
 def test_flow_memo_context_skipped_on_risk_and_close():
@@ -222,3 +229,24 @@ def test_flow_memo_context_skipped_on_risk_and_close():
     assert js.build_flow_memo(None, risk, 1, include_context=True).memo == ""
     end = JudgeResult(context="c", end_ok="예")
     assert js.build_flow_memo(None, end, 1, include_context=True).memo == "[진행 메모: 대화 종료]"
+
+
+def test_judge_defaults_are_generous_enough_for_reasoning_models():
+    assert js.JUDGE_TIMEOUT_SEC == 20.0
+    assert js.JUDGE_MAX_TOKENS == 3000
+
+
+def test_run_judge_passes_judge_specific_reasoning_effort(monkeypatch):
+    seen = {}
+
+    class Ok:
+        def generate_text(self, *, messages, options):
+            seen["effort"] = options.reasoning_effort
+            seen["input"] = messages[1].content
+            return "{}"
+
+    monkeypatch.setattr(js, "get_backend_provider", lambda: Ok())
+    monkeypatch.setattr(js, "JUDGE_REASONING_EFFORT", "low")
+    js.run_judge("p", [("user", "a")], covered={"상황"}, asked={"감정"}, remaining=["생각"])
+    assert seen["effort"] == "low"
+    assert "감정(물어봤지만 답 없음)" in seen["input"] and "[남은 항목]\n생각" in seen["input"]

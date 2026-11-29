@@ -1,0 +1,356 @@
+"""대화 흐름 상태 기계(convo_flow) 단위 테스트 — 데모 1.2의 sendUser() 규칙."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from app.backend.services import convo_flow as cf
+from app.backend.services.convo_flow import (
+    FORCE_END_EXTRA_TURNS,
+    decide_flow,
+    default_flow_state,
+    normalize_flow_state,
+    remaining_items,
+)
+from app.backend.services.judge_types import JudgeResult
+
+LONG = "이건 열다섯 글자가 훌쩍 넘는 아주 긴 문장이야 정말로"  # 짧은 답이 아님
+
+
+class Run:
+    """사용자 말 번호(user_count)와 저장 상태를 이어 가며 한 턴씩 돌리는 도우미."""
+
+    def __init__(self, state=None, uc=0):
+        self.state = state if state is not None else default_flow_state()
+        self.uc = uc
+        self.last_noah = ""
+
+    def say(self, text=LONG, judge=None, *, noah=""):
+        self.uc += 1
+        d = decide_flow(
+            self.state, judge, self.uc, user_text=text, last_noah_text=noah or self.last_noah
+        )
+        self.state = d.state
+        return d
+
+    def fill(self, n, judge=None):
+        return [self.say(LONG, judge if judge is not None else JudgeResult()) for _ in range(n)]
+
+
+@pytest.fixture
+def cap4(monkeypatch):
+    """마무리 상한을 4로 낮춰 짧게 검증한다(기본 14)."""
+    monkeypatch.setattr(cf, "FLOW_MAX_TURNS", 4)
+
+
+def _into_steps(r: Run) -> None:
+    """3번째 말까지 보낸 뒤 4번째에 제안(정리 제안 단계로)."""
+    r.fill(3)
+    d4 = r.say(LONG, JudgeResult(offer=True))
+    assert d4.stage == "정리 제안" and r.state["flow"] == "제안함"
+
+
+# ── 첫 말 / 이모지 ─────────────────────────────────────────────────
+
+
+def test_first_turn_memo_depends_on_greeting_and_emoji_only_in_first_two_turns():
+    d = Run().say("안녕", JudgeResult())
+    assert d.stage == "첫 말" and "인사에 반갑게" in d.memo and d.memo.endswith("이모지 하나]")
+
+    d = Run().say("오늘 너무 속상했어", JudgeResult())
+    assert "방금 말한 기분을 다른 말로 바꿔 말하지 말고" in d.memo
+
+    ds = Run().fill(3)
+    assert ds[1].memo.endswith("이모지 하나]")
+    assert ds[2].memo.endswith("이모지 없음]")
+
+
+def test_read_goes_first():
+    d = Run().say("아 진짜 좋네", JudgeResult(read="반어"))
+    assert d.memo.startswith("[진행 메모: 읽기: 반어 / 이번에 할 것:")
+
+
+def test_recently_used_endings_are_called_out_after_first_turn():
+    r = Run()
+    r.say("안녕", JudgeResult())
+    d = r.say(LONG, JudgeResult(), noah="그랬겠다. 힘들었겠네!")
+    assert "이번엔 ~겠다, ~겠네 쓰지 않기" in d.memo
+
+
+# ── 짚기: 대화 중 한 번 ────────────────────────────────────────────
+
+
+def test_insight_is_used_once_from_fifth_turn_and_needs_an_offer_signal():
+    insight = JudgeResult(insight="미루는 건 잘하고 싶어서")
+    sig = JudgeResult(offer=True)  # 정리 제안 신호(4번째 말 전엔 제안 메모가 안 나간다)
+    r = Run()
+    ds = [r.say(LONG, sig), r.say(LONG, sig), r.say(LONG, JudgeResult()), r.say(LONG, insight)]
+    assert not any("짚어 줄 것" in d.memo for d in ds)  # 4번째 말엔 아직 안 나감
+    d5 = r.say(LONG, insight)
+    assert d5.stage == "핵심 짚기" and "짚어 줄 것: 미루는 건 잘하고 싶어서" in d5.memo
+    later = [r.say(LONG, insight) for _ in range(4)]
+    assert not any("짚어 줄 것" in d.memo for d in later)
+
+
+def test_insight_not_used_without_any_offer_signal():
+    r = Run()
+    ds = r.fill(4) + [r.say(LONG, JudgeResult(insight="x"))]
+    assert not any("짚어 줄 것" in d.memo for d in ds)
+
+
+# ── 더 들어가 볼 것: 2번까지 / 이어갈 거리는 따로 ───────────────────
+
+
+def test_deeper_twice_at_most_spaced_and_thread_is_separate():
+    r = Run()
+    both = JudgeResult(deeper="늘 또 그렇다는 말", thread="요즘 어떤지")
+    ds = r.fill(2) + [r.say(LONG, both) for _ in range(7)]
+    steps = [d.stage for d in ds]
+    # 3번째: 깊이, 4번째: 간격 때문에 이어갈 거리, 5번째: 깊이(2번째), 이후엔 이어갈 거리만
+    assert steps[2] == "깊이" and "더 들어가 볼 것: 늘 또 그렇다는 말" in ds[2].memo
+    assert steps[3] == "대화" and "이어갈 거리: 요즘 어떤지" in ds[3].memo
+    assert steps[4] == "깊이"
+    assert steps.count("깊이") == 2
+    assert all("이어갈 거리: 요즘 어떤지" in d.memo for d in ds[5:])
+
+
+def test_judge_written_noah_lines_are_dropped():
+    r = Run()
+    d = r.say(LONG, JudgeResult(thread="그랬구나! 언제부터였어?"))
+    assert d.dropped == ("이어갈 거리",) and "이어갈 거리" not in d.memo
+    d = r.say(LONG, JudgeResult(deeper="와, 대단하네"))
+    assert "더 들어가 볼 것" in d.dropped
+
+
+# ── 정리: 제안 → 수락 → 단계, 순서 ───────────────────────────────────
+
+
+def test_offer_then_accept_starts_steps_and_asks_next_item():
+    r = Run()
+    _into_steps(r)
+    d = r.say(LONG, JudgeResult(accept="예", ask_item="감정", ask="그때 어땠는지"))
+    assert d.note == "정리 시작" and r.state["flow"] == "단계"
+    assert d.stage == "단계: 감정" and "물어볼 것: 그때 어땠는지" in d.memo
+    assert "감정" in r.state["asked"]
+
+
+def test_steps_priority_insight_then_ask_then_deeper_then_thread():
+    r = Run()
+    _into_steps(r)
+    r.say(LONG, JudgeResult(accept="예", ask_item="감정", ask="그때 어땠는지", offer=True))
+    everything = JudgeResult(
+        insight="이어 보면 보이는 점", ask_item="생각", ask="그 순간 어떤 생각이 스쳤는지",
+        deeper="자주 나오는 말", thread="요즘 어떤지",
+    )
+    d6 = r.say(LONG, everything)  # 6번째: 짚기가 먼저(한 번)
+    assert d6.stage == "핵심 짚기"
+    d7 = r.say(LONG, everything)  # 7번째: 짚기는 끝, 물어볼 것이 굶지 않는다
+    assert d7.stage == "단계: 생각" and "물어볼 것" in d7.memo
+    no_ask = JudgeResult(insight="again", deeper="자주 나오는 말", thread="요즘 어떤지")
+    d8 = r.say(LONG, no_ask)  # 8번째: 물어볼 게 없으면 더 들어가 볼 것
+    assert d8.stage == "깊이"
+    d9 = r.say(LONG, no_ask)  # 9번째: 깊이는 연달아 안 됨 → 이어갈 거리
+    assert d9.stage == "이어가기" and "이어갈 거리: 요즘 어떤지" in d9.memo
+
+
+def test_body_reaction_can_be_asked_but_does_not_block_finishing_steps():
+    r = Run(default_flow_state() | {"flow": "단계", "deep_at": 1}, uc=3)
+    assert "신체반응" in remaining_items(r.state)
+    d = r.say(LONG, JudgeResult(ask_item="신체반응", ask="그날 밤엔 어땠는지"))
+    assert d.stage == "단계: 신체반응"
+    done = default_flow_state() | {
+        "flow": "단계", "deep_at": 1, "covered": ["상황", "감정", "생각", "기준", "대처행동"],
+    }
+    assert Run(done, uc=5).say(LONG, JudgeResult()).stage == "마무리:핵심"  # 몸 반응이 비어도 마무리로
+
+
+def test_insight_is_skipped_on_the_turn_steps_start():
+    r = Run()
+    _into_steps(r)
+    d = r.say(LONG, JudgeResult(accept="예", insight="연결"))
+    assert d.note == "정리 시작" and "짚어 줄 것" not in d.memo
+
+
+def test_accept_without_clear_yes_returns_to_free_chat_and_no_declines_for_good():
+    r = Run()
+    _into_steps(r)
+    d = r.say(LONG, JudgeResult())  # 답 없음/판단기 실패 → 정리를 시작하지 않는다
+    assert r.state["flow"] == "자유" and d.note == "제안 답 없음"
+
+    r = Run()
+    _into_steps(r)
+    d = r.say(LONG, JudgeResult(accept="아니오"))
+    assert d.note == "제안 넘김" and d.stage == "제안 넘김 후" and r.state["declined"]
+    again = [r.say(LONG, JudgeResult(offer=True)) for _ in range(5)]
+    assert not any(x.stage == "정리 제안" for x in again)  # 다시 제안하지 않는다
+
+
+def test_user_can_ask_to_organize_even_after_declining():
+    r = Run()
+    _into_steps(r)
+    r.say(LONG, JudgeResult(accept="아니오"))
+    d = r.say("그래도 정리하고 싶어", JudgeResult(want_deep=True))
+    assert r.state["flow"] == "단계" and d.note == "사용자가 먼저 정리 원함"
+
+
+def test_remaining_items_follow_flow_state():
+    assert remaining_items(default_flow_state()) == []
+    st = default_flow_state() | {"flow": "제안함", "covered": ["상황"], "asked": ["감정"]}
+    assert remaining_items(st) == ["신체반응", "생각", "기준", "대처행동"]
+    st = default_flow_state() | {"flow": "단계", "wrap": ["핵심", "바람", "마무리", "끝인사"], "wrap_idx": 1}
+    assert remaining_items(st) == ["바람"]  # 바람 차례엔 판단기가 질문을 쓸 수 있게
+
+
+def test_wish_phrase_marks_wish_as_covered():
+    r = Run()
+    r.say("그때 누가 옆에 있어줬으면 좋겠다 싶었어", JudgeResult())
+    assert "바람" in r.state["covered"]
+
+
+def test_deep_wrap_runs_in_order_and_skips_wish_when_already_covered():
+    done = default_flow_state() | {
+        "flow": "단계", "deep_at": 1, "covered": ["상황", "감정", "생각", "기준", "대처행동", "바람"],
+    }
+    r = Run(done, uc=3)
+    d1 = r.say(LONG, JudgeResult(insight="연결"))
+    assert d1.stage == "마무리:핵심" and "짚어 줄 것: 연결" in d1.memo
+    d2 = r.say(LONG, JudgeResult())
+    assert d2.stage == "마무리:해주고픈말"  # 바람은 이미 나왔으니 건너뜀
+    d3 = r.say(LONG, JudgeResult())
+    assert d3.stage == "마무리:마무리" and "여기서 마무리할지 묻기" in d3.memo
+    d4 = r.say(LONG, JudgeResult(end_ok="예"))
+    assert d4.stage == "마무리:끝인사" and d4.force_close and d4.close_ordered
+    assert d4.memo.endswith("이모지 하나 / 대화 종료]") and r.state["flow"] == "종료"
+
+
+def test_recent_insight_skips_the_core_step():
+    done = default_flow_state() | {
+        "flow": "단계", "deep_at": 1, "insight_at": 4,
+        "covered": ["상황", "감정", "생각", "기준", "대처행동"],
+    }
+    d = Run(done, uc=5).say(LONG, JudgeResult())
+    assert d.stage == "마무리:바람"  # 3턴 안에 짚었으니 핵심은 건너뜀
+
+
+def test_wish_step_asks_with_judge_question_when_wish_is_next():
+    st = default_flow_state() | {
+        "flow": "단계", "deep_at": 1, "covered": ["상황", "감정", "생각", "기준", "대처행동"],
+    }
+    r = Run(st, uc=3)
+    r.say(LONG, JudgeResult())  # 핵심
+    assert remaining_items(r.state) == ["바람"]
+    d = r.say(LONG, JudgeResult(ask_item="바람", ask="어떻게 됐으면 했는지"))
+    assert d.stage == "마무리:바람" and "이렇게 물어보기: 어떻게 됐으면 했는지" in d.memo
+    assert "바람" in r.state["asked"]
+
+
+def test_long_new_story_after_insight_gets_acknowledged_before_moving_on_twice():
+    done = default_flow_state() | {
+        "flow": "단계", "deep_at": 1, "covered": ["상황", "감정", "생각", "기준", "대처행동", "바람"],
+    }
+    r = Run(done, uc=3)
+    r.say(LONG, JudgeResult())  # 핵심
+    story = "그러고 보니 어제도 비슷한 일이 있었는데 그때는 아무 말도 못 했어"
+    j = JudgeResult(thread="어제 일이 어땠는지")
+    assert r.say(story, j).stage == "정리 중 이어가기"
+    assert r.say(story, j).stage == "정리 중 이어가기"
+    assert r.say(story, j).stage != "정리 중 이어가기"  # 정리 전체에서 2번까지
+
+
+def test_judge_wrap_flag_during_steps_starts_wrap():
+    st = default_flow_state() | {"flow": "단계", "deep_at": 5}
+    assert Run(st, uc=6).say(LONG, JudgeResult(wrap=True)).stage == "마무리:핵심"
+
+
+# ── 자유 대화 마무리 ────────────────────────────────────────────────
+
+
+def test_short_reply_at_cap_asks_to_wrap_up_and_agreement_ends(cap4):
+    r = Run()
+    r.fill(3)
+    d4 = r.say("응", JudgeResult())
+    assert d4.stage == "마무리:마무리" and not d4.force_close
+    assert "여기서 마무리할지 그대로 묻기" in d4.memo
+    d5 = r.say("응 그래", JudgeResult(end_ok="예"))
+    assert d5.stage == "마무리:끝인사" and d5.force_close and d5.close_ordered
+    assert d5.memo.endswith("이모지 하나 / 대화 종료]")
+
+
+def test_long_reply_at_cap_does_not_start_wrap(cap4):
+    assert all("마무리" not in d.stage for d in Run().fill(4))
+
+
+def test_assistant_ends_first_at_cap_plus_eight(cap4):
+    ds = Run().fill(4 + FORCE_END_EXTRA_TURNS)
+    assert ds[-1].stage == "마무리:먼저끝내기" and ds[-1].force_close
+    assert "마무리할지 묻지 않기" in ds[-1].memo
+    assert not any(d.force_close for d in ds[:-1])
+
+
+def test_refusing_to_wrap_blocks_asking_for_three_turns_then_assistant_ends_first(cap4):
+    r = Run()
+    r.fill(3)
+    r.say("응", JudgeResult())  # 4번째: 마무리 질문
+    d5 = r.say("아니 더 얘기할래", JudgeResult(end_ok="아니오"))
+    assert d5.stage == "마무리 취소" and "아직 끝내지 않기" in d5.memo and r.state["end_refusals"] == 1
+    d6, d7 = r.fill(2)
+    assert not d6.force_close and not d7.force_close
+    assert "마무리" not in d6.stage and "마무리" not in d7.stage
+    d8 = r.say("응", JudgeResult())  # 거절 뒤엔 묻지 않고 노아가 먼저 인사하며 끝
+    assert d8.stage == "마무리:먼저끝내기" and d8.force_close
+
+
+def test_judge_wrap_flag_starts_light_wrap_from_third_turn():
+    r = Run()
+    r.fill(2)
+    assert r.say(LONG, JudgeResult(wrap=True)).stage == "마무리:마무리"
+
+
+def test_vague_answers_open_the_door_instead_of_probing():
+    r = Run()
+    r.fill(2)
+    r.say("그냥", JudgeResult())
+    d = r.say("몰라", JudgeResult(thread="x"))
+    assert d.stage == "문 열기" and "문 열어두기" in d.memo
+    assert r.say("음", JudgeResult(thread="x")).stage != "문 열기"  # 바로 다음 턴엔 또 열지 않는다
+
+
+# ── 안전 / 판단기 실패 / 동의 ───────────────────────────────────────
+
+
+def test_risk_keeps_state_and_gives_no_memo():
+    r = Run()
+    r.say(LONG, JudgeResult(covered=("상황",)))
+    before = json.dumps(r.state, sort_keys=True)
+    d = r.say("사라지고 싶어", JudgeResult(risk=True, covered=("감정",), thread="x"))
+    assert d.memo == "" and json.dumps(d.state, sort_keys=True) == before
+
+
+def test_judge_failure_runs_server_rules_but_holds_before_the_goodbye(cap4):
+    assert Run().say("안녕", None).stage == "첫 말"
+
+    r = Run()
+    r.fill(3)
+    r.say("응", JudgeResult())  # 마무리 질문
+    held = r.say("응 그래", None)
+    assert held.stage == "끝인사 보류" and not held.force_close and "아직 끝내지 않기" in held.memo
+    d = r.say("응 그래", JudgeResult(end_ok="예"))
+    assert d.stage == "마무리:끝인사" and d.force_close
+
+
+def test_agreement_outside_wrap_keeps_the_legacy_close_memo():
+    d = Run().say("응 그래 고마워", JudgeResult(end_ok="예", thread="x"))
+    assert d.memo == "[진행 메모: 대화 종료]" and d.close_ordered and not d.force_close
+
+
+# ── 저장 상태 ───────────────────────────────────────────────────────
+
+
+def test_state_roundtrips_through_json_and_repairs_garbage():
+    r = Run()
+    _into_steps(r)
+    r.say(LONG, JudgeResult(accept="예", ask_item="감정", ask="q", covered=("상황",)))
+    restored = normalize_flow_state(json.loads(json.dumps(r.state)))
+    assert restored == r.state
+    assert normalize_flow_state({"insight_used": True, "deeper_at": "x", "wrap": ["없는 단계"]}) == default_flow_state()

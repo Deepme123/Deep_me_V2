@@ -461,12 +461,14 @@ def test_judge_memo_is_attached_to_last_user_message_only_for_llm(ws_harness, mo
 
     last_role, last_text = seen["conversation"][-1]
     assert last_role == "user"
-    assert last_text.startswith("아 진짜 좋네\n\n[진행 메모: 읽기: 반어 / 더 들어가 볼 것: 언제부터인지")
+    # 첫 말에는 서버 규칙(첫 말 메모)이 붙고, 판단기가 읽은 뜻이 맨 앞에 온다.
+    assert last_text.startswith("아 진짜 좋네\n\n[진행 메모: 읽기: 반어 / 이번에 할 것: 방금 말한 기분")
+    assert last_text.endswith("이모지 하나]")
     # 메모는 DB에 저장되지 않는다.
     assert [s.user_input for s in store.steps if s.step_type == "user"] == ["아 진짜 좋네"]
 
 
-def test_judge_failure_falls_back_to_no_memo(ws_harness, monkeypatch):
+def test_judge_failure_still_applies_server_rules(ws_harness, monkeypatch):
     ws_harness[0].current_steps = [3]
     _enable_judge(monkeypatch, None)
     seen = _capture_stream(monkeypatch)
@@ -476,7 +478,8 @@ def test_judge_failure_falls_back_to_no_memo(ws_harness, monkeypatch):
             ws, "안녕", ["message_start", "message_delta", "message_end", "message"]
         )
 
-    assert seen["conversation"][-1] == ("user", "안녕")
+    # 판단기가 실패해도 첫 말 메모 같은 서버 규칙은 돈다. 인사말이면 인사에 맞는 메모.
+    assert seen["conversation"][-1][1].startswith("안녕\n\n[진행 메모: 이번에 할 것: 인사에 반갑게")
 
 
 def test_judge_exception_does_not_break_chat(ws_harness, monkeypatch):
@@ -495,7 +498,7 @@ def test_judge_exception_does_not_break_chat(ws_harness, monkeypatch):
         )
 
     assert events[3]["message"] == "응답"
-    assert seen["conversation"][-1] == ("user", "안녕")
+    assert seen["conversation"][-1][0] == "user"
 
 
 def test_close_token_at_early_turn_is_suppressed_without_judge_approval(ws_harness, monkeypatch):
@@ -566,7 +569,7 @@ def test_flow_state_is_saved_and_reloaded_between_turns(ws_harness, monkeypatch)
         _send_message_and_collect(ws, "응 해볼래", expected)
 
     assert f"이번에 할 것: {OFFER}" in seen_memos[0]
-    assert seen_memos[1].endswith("[진행 메모: 물어볼 것: 그때 어땠어]")
+    assert "물어볼 것: 그때 어땠어" in seen_memos[1]
     assert store.flow_state["flow"] == "단계"
     assert store.flow_state["asked"] == ["감정"]
     assert store.flow_state["covered"] == ["상황"]
@@ -598,11 +601,14 @@ def test_unrequested_emoji_is_removed_from_reply(ws_harness, monkeypatch):
 
     store, client = ws_harness
     store.current_steps = [3]
+    # 이미 사용자 말 2개가 오간 대화 → 이번이 3번째 말 → 메모가 "이모지 없음"을 지시한다
+    for i in range(2):
+        store.steps.append(SimpleNamespace(step_order=2 * i + 2, step_type="user", user_input=f"u{i}", gpt_response=""))
+        store.steps.append(SimpleNamespace(step_order=2 * i + 3, step_type="assistant", user_input="", gpt_response=f"a{i}"))
     _enable_judge(monkeypatch, JudgeResult(thread="t"))
     _capture_stream(monkeypatch, "그랬구나 🌊 언제부터야?")
 
     with _open_ws(client) as ws:
-        # 오프닝 인사(step 1) 다음 첫 말 → user_order=2 → (2//2)%3 != 0 → 이모지 권하지 않음
         events = _send_message_and_collect(
             ws, "요즘 좀 그래", ["message_start", "message_delta", "message_end", "message"]
         )
@@ -635,3 +641,122 @@ def test_judge_context_added_only_when_noa_history_is_truncated(
         )
 
     assert (CONTEXT_LABEL in seen["conversation"][-1][1]) is expected
+
+
+# ---- 판단기 지연/로그/상태 롤백 ----
+
+def test_message_start_is_sent_before_the_judge_runs(ws_harness, monkeypatch):
+    import threading
+
+    from app.backend.services.judge_service import JudgeResult
+
+    ws_harness[0].current_steps = [3]
+    release = threading.Event()
+    outcome = {}
+
+    def blocking_judge(*_a, **_k):
+        # message_start가 먼저 나가야만 테스트가 release를 켠다. 순서가 틀리면 5초 뒤 False.
+        outcome["released"] = release.wait(timeout=5)
+        return JudgeResult()
+
+    _enable_judge(monkeypatch, None)
+    monkeypatch.setattr(emotion_ws, "run_judge", blocking_judge)
+    _capture_stream(monkeypatch)
+
+    with _open_ws(ws_harness[1]) as ws:
+        ws.send_json({"type": "message", "text": "안녕"})
+        assert _receive_non_step_event(ws)["type"] == "message_start"
+        release.set()
+        while _receive_non_step_event(ws)["type"] != "message":
+            pass
+
+    assert outcome["released"] is True
+
+
+def test_dropped_turn_does_not_advance_saved_flow_state(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [3, 3]
+    store.flow_state = {"flow": "자유"}
+    _enable_judge(monkeypatch, JudgeResult(covered=("상황",)))
+    calls = {"n": 0}
+
+    def flaky_stream(**_kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("llm down")
+        yield "응답"
+
+    monkeypatch.setattr(emotion_ws, "stream_noa_response", flaky_stream)
+
+    with _open_ws(client) as ws:
+        ws.send_json({"type": "message", "text": "속상한 일이 있었어"})
+        while True:
+            event = _receive_non_step_event(ws)
+            if event["type"] == "error":
+                assert event.get("turn_dropped") is True
+                break
+        # 버려진 턴의 판단 결과는 저장되지 않는다.
+        assert store.flow_state == {"flow": "자유"}
+        _send_message_and_collect(
+            ws, "속상한 일이 있었어", ["message_start", "message_delta", "message_end", "message"]
+        )
+
+    assert store.flow_state["covered"] == ["상황"]
+
+
+def test_every_turn_logs_judge_result_memo_and_timing(ws_harness, monkeypatch, caplog):
+    import logging
+
+    from app.backend.services.judge_service import JudgeResult
+
+    ws_harness[0].current_steps = [3]
+    _enable_judge(monkeypatch, JudgeResult(read="반어", thread="언제부터인지"))
+    _capture_stream(monkeypatch)
+
+    with caplog.at_level(logging.INFO, logger=emotion_ws.logger.name):
+        with _open_ws(ws_harness[1]) as ws:
+            _send_message_and_collect(
+                ws, "아 진짜 좋네", ["message_start", "message_delta", "message_end", "message"]
+            )
+
+    line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("WS flow |"))
+    assert "judge=ok" in line and "ms=" in line and "stage=첫 말" in line
+    assert '"read": "반어"' in line and "memo=[진행 메모:" in line
+
+
+def test_judge_failure_is_visible_in_the_turn_log(ws_harness, monkeypatch, caplog):
+    import logging
+
+    ws_harness[0].current_steps = [3]
+    _enable_judge(monkeypatch, None)
+    _capture_stream(monkeypatch)
+
+    with caplog.at_level(logging.INFO, logger=emotion_ws.logger.name):
+        with _open_ws(ws_harness[1]) as ws:
+            _send_message_and_collect(
+                ws, "안녕", ["message_start", "message_delta", "message_end", "message"]
+            )
+
+    assert any("judge=FAILED" in r.getMessage() for r in caplog.records)
+
+
+def test_turn_log_hides_content_when_detail_is_off(ws_harness, monkeypatch, caplog):
+    import logging
+
+    from app.backend.services.judge_service import JudgeResult
+
+    ws_harness[0].current_steps = [3]
+    monkeypatch.setattr(emotion_ws.CFG, "FLOW_MEMO_LOG", False)
+    _enable_judge(monkeypatch, JudgeResult(read="비밀 읽기"))
+    _capture_stream(monkeypatch)
+
+    with caplog.at_level(logging.INFO, logger=emotion_ws.logger.name):
+        with _open_ws(ws_harness[1]) as ws:
+            _send_message_and_collect(
+                ws, "안녕", ["message_start", "message_delta", "message_end", "message"]
+            )
+
+    line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("WS flow |"))
+    assert "judge=ok" in line and "비밀 읽기" not in line
