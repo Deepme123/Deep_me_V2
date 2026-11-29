@@ -274,10 +274,6 @@ WebSocket 연결 주소: `ws://localhost:8000/ws/emotion`
 { "type": "message_end" }
 ```
 
-> 사용자 메시지에 대한 응답에서는 `message_start`가 판단기 호출 **전에** 먼저 옵니다.
-> 판단기가 느리면(최대 `JUDGE_TIMEOUT_SEC`) `message_start`와 첫 `message_delta` 사이가 길어질 수 있으니
-> 클라이언트는 `message_start` 시점에 입력 중 표시를 띄우는 것을 권장합니다.
-
 `message_delta`는 60자 단위로 배치되어 전송됩니다. `[[CONFIRM_CLOSE]]` 마커는
 스트림에서 제거된 뒤 전송되며, 클라이언트에는 노출되지 않습니다.
 

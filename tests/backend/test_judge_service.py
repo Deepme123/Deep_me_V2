@@ -33,25 +33,8 @@ def test_parse_treats_non_bool_flags_as_false():
 
 def test_build_judge_input_marks_covered_and_keeps_last_user_line_last():
     text = build_judge_input([("user", "안녕"), ("assistant", "왔네"), ("user", "속상해")], {"상황"})
-    assert "[카드 항목] 나옴: 상황 / 물어봤지만 답 없음: 없음 / 아직: 감정, 신체반응, 생각, 기준, 대처행동, 바람" in text
-    assert "[남은 항목] 없음" in text
+    assert "상황(나옴)" in text and "감정(아직)" in text
     assert text.rstrip().endswith("사용자: 속상해")
-
-
-def test_build_judge_input_separates_asked_without_answer_and_remaining():
-    text = build_judge_input(
-        [("user", "속상해")],
-        covered={"상황"},
-        asked={"상황", "감정"},  # 상황은 이미 나왔으니 '나옴'이 우선
-        remaining="신체반응, 생각",
-    )
-    assert "나옴: 상황 / 물어봤지만 답 없음: 감정 / 아직: 신체반응, 생각, 기준, 대처행동, 바람" in text
-    assert "[남은 항목] 신체반응, 생각" in text
-
-
-def test_judge_defaults_are_generous_enough_for_reasoning_models():
-    assert js.JUDGE_TIMEOUT_SEC == 20.0
-    assert js.JUDGE_MAX_TOKENS == 3000
 
 
 def test_memo_empty_when_nothing_or_risk():

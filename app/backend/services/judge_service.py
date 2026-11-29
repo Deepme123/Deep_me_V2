@@ -20,10 +20,9 @@ from app.core.llm.providers import get_backend_provider
 
 logger = logging.getLogger(__name__)
 
-# 판단기는 매 턴 노아 응답 앞에서 동기로 돈다. 추론 모델은 보이지 않는 추론 토큰도
-# 출력 토큰 상한을 함께 쓰므로, JSON이 중간에 잘려 파싱에 실패하지 않도록 넉넉하게 둔다.
-JUDGE_TIMEOUT_SEC = float(os.getenv("JUDGE_TIMEOUT_SEC", "20"))
-JUDGE_MAX_TOKENS = int(os.getenv("JUDGE_MAX_TOKENS", "3000"))
+# 판단기는 매 턴 노아 응답 앞에서 동기로 돌기 때문에 짧게 끊는다.
+JUDGE_TIMEOUT_SEC = float(os.getenv("JUDGE_TIMEOUT_SEC", "8"))
+JUDGE_MAX_TOKENS = int(os.getenv("JUDGE_MAX_TOKENS", "1000"))
 # 입력 길이 상한(최근 N개 발화). 대화 전체를 보되 비용 폭주만 막는다.
 JUDGE_MAX_MESSAGES = int(os.getenv("JUDGE_MAX_MESSAGES", "80"))
 
@@ -106,37 +105,22 @@ def parse_judge_output(text: str) -> Optional[JudgeResult]:
 def build_judge_input(
     conversation: list[tuple[str, str]],
     covered: frozenset[str] | set[str] = frozenset(),
-    asked: frozenset[str] | set[str] = frozenset(),
-    remaining: str = "",
 ) -> str:
-    """판단기 입력: [카드 항목] + [남은 항목] + [대화](마지막 줄이 사용자가 방금 한 말).
-
-    - covered: 사용자가 자기 말로 말한 항목(나옴)
-    - asked: 노아가 물어본 적 있는 항목. covered에 없으면 '물어봤지만 답 없음'으로 표시된다.
-    - remaining: 같이 정리하는 중이거나 정리를 제안했을 때의 남은 항목(쉼표로 이은 문자열).
-    """
-    done = [name for name in CARD_ITEMS if name in covered]
-    pending = [name for name in CARD_ITEMS if name in asked and name not in covered]
-    unseen = [name for name in CARD_ITEMS if name not in covered and name not in asked]
+    """판단기 입력: [카드 항목] + [대화](마지막 줄이 사용자가 방금 한 말)."""
+    items = ", ".join(
+        f"{name}({'나옴' if name in covered else '아직'})" for name in CARD_ITEMS
+    )
     recent = conversation[-JUDGE_MAX_MESSAGES:]
     lines = [
         f"{'사용자' if role == 'user' else '노아'}: {text}" for role, text in recent if text
     ]
-    return (
-        f"[카드 항목] 나옴: {', '.join(done) or '없음'}"
-        f" / 물어봤지만 답 없음: {', '.join(pending) or '없음'}"
-        f" / 아직: {', '.join(unseen) or '없음'}\n"
-        f"[남은 항목] {remaining or '없음'}\n"
-        "[대화]\n" + "\n".join(lines)
-    )
+    return f"[카드 항목]\n{items}\n\n[대화]\n" + "\n".join(lines)
 
 
 def run_judge(
     judge_prompt: str,
     conversation: list[tuple[str, str]],
     covered: frozenset[str] | set[str] = frozenset(),
-    asked: frozenset[str] | set[str] = frozenset(),
-    remaining: str = "",
 ) -> Optional[JudgeResult]:
     """판단기를 1회 호출한다(동기, 블로킹 — 호출 측에서 스레드/타임아웃 처리). 실패 시 None."""
     if not judge_prompt or not conversation:
@@ -146,10 +130,7 @@ def run_judge(
         text = provider.generate_text(
             messages=[
                 LLMMessage(role="system", content=judge_prompt),
-                LLMMessage(
-                    role="user",
-                    content=build_judge_input(conversation, covered, asked, remaining),
-                ),
+                LLMMessage(role="user", content=build_judge_input(conversation, covered)),
             ],
             options=LLMRequestOptions(
                 model=judge_model(),
@@ -168,9 +149,7 @@ def run_judge(
 
 
 def build_progress_memo(result: Optional[JudgeResult], *, add_emoji: bool = False) -> str:
-    """(구형·폴백) JudgeResult → 노아 프롬프트의 [진행 메모: ...] 한 줄. 전할 게 없으면 빈 문자열.
-
-    CONVO_FLOW_ENABLED=false일 때만 쓰인다. 기본 경로는 convo_flow.ConvoFlow.decide다.
+    """JudgeResult → 노아 프롬프트의 [진행 메모: ...] 한 줄. 전할 게 없으면 빈 문자열.
 
     노아 프롬프트가 정의한 메모 종류(읽기/더 들어가 볼 것/짚어 줄 것/이모지/대화 종료)만 쓴다.
     - risk: 메모 없음(노아의 안전 규칙이 메모보다 우선한다).
