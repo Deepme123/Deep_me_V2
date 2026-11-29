@@ -454,12 +454,14 @@ def test_judge_memo_is_attached_to_last_user_message_only_for_llm(ws_harness, mo
 
     last_role, last_text = seen["conversation"][-1]
     assert last_role == "user"
-    assert last_text.startswith("아 진짜 좋네\n\n[진행 메모: 읽기: 반어 / 더 들어가 볼 것: 언제부터인지")
+    # 첫 말에는 서버 규칙(첫 말 메모)이 붙고, 판단기가 읽은 뜻이 맨 앞에 온다.
+    assert last_text.startswith("아 진짜 좋네\n\n[진행 메모: 읽기: 반어 / 이번에 할 것: 방금 말한 기분")
+    assert last_text.endswith("이모지 하나]")
     # 메모는 DB에 저장되지 않는다.
     assert [s.user_input for s in store.steps if s.step_type == "user"] == ["아 진짜 좋네"]
 
 
-def test_judge_failure_falls_back_to_no_memo(ws_harness, monkeypatch):
+def test_judge_failure_still_applies_server_rules(ws_harness, monkeypatch):
     ws_harness[0].current_steps = [3]
     _enable_judge(monkeypatch, None)
     seen = _capture_stream(monkeypatch)
@@ -469,7 +471,8 @@ def test_judge_failure_falls_back_to_no_memo(ws_harness, monkeypatch):
             ws, "안녕", ["message_start", "message_delta", "message_end", "message"]
         )
 
-    assert seen["conversation"][-1] == ("user", "안녕")
+    # 판단기가 실패해도 첫 말 메모 같은 서버 규칙은 돈다. 인사말이면 인사에 맞는 메모.
+    assert seen["conversation"][-1][1].startswith("안녕\n\n[진행 메모: 이번에 할 것: 인사에 반갑게")
 
 
 def test_judge_exception_does_not_break_chat(ws_harness, monkeypatch):
@@ -488,10 +491,115 @@ def test_judge_exception_does_not_break_chat(ws_harness, monkeypatch):
         )
 
     assert events[3]["message"] == "응답"
-    assert seen["conversation"][-1] == ("user", "안녕")
+    assert seen["conversation"][-1][0] == "user"
 
 
-def test_close_token_at_early_turn_is_suppressed_without_judge_approval(ws_harness, monkeypatch):
+def test_message_start_is_sent_before_the_judge_runs(ws_harness, monkeypatch):
+    import threading
+
+    from app.backend.services.judge_service import JudgeResult
+
+    ws_harness[0].current_steps = [3]
+    release = threading.Event()
+    outcome = {}
+
+    def blocking_judge(*_a, **_k):
+        # message_start가 먼저 나가야만 테스트가 release를 켠다. 순서가 틀리면 5초 뒤 False.
+        outcome["released"] = release.wait(timeout=5)
+        return JudgeResult()
+
+    _enable_judge(monkeypatch, None)
+    monkeypatch.setattr(emotion_ws, "run_judge", blocking_judge)
+    _capture_stream(monkeypatch)
+
+    with _open_ws(ws_harness[1]) as ws:
+        ws.send_json({"type": "message", "text": "안녕"})
+        assert _receive_non_step_event(ws)["type"] == "message_start"
+        release.set()
+        while _receive_non_step_event(ws)["type"] != "message":
+            pass
+
+    assert outcome["released"] is True
+
+
+def test_dropped_turn_rolls_back_flow_state(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [3, 3]
+    _enable_judge(monkeypatch, JudgeResult())
+    calls = {"n": 0}
+    seen = {}
+
+    def flaky_stream(**kwargs):
+        calls["n"] += 1
+        seen.setdefault("conversations", []).append(kwargs["conversation"])
+        if calls["n"] == 1:
+            raise RuntimeError("llm down")
+        yield "응답"
+
+    monkeypatch.setattr(emotion_ws, "stream_noa_response", flaky_stream)
+
+    with _open_ws(client) as ws:
+        ws.send_json({"type": "message", "text": "속상한 일이 있었어"})
+        while True:
+            event = _receive_non_step_event(ws)
+            if event["type"] == "error":
+                assert event.get("turn_dropped") is True
+                break
+        _send_message_and_collect(
+            ws, "속상한 일이 있었어", ["message_start", "message_delta", "message_end", "message"]
+        )
+
+    # 버려진 턴은 흐름 상태에 남지 않아, 재시도에서도 여전히 '첫 말'로 취급된다.
+    assert "방금 말한 기분" in seen["conversations"][0][-1][1]
+    assert "방금 말한 기분" in seen["conversations"][1][-1][1]
+
+
+class _EndingFlow:
+    """서버가 이번 턴에 끝내기로 정한 상황을 흉내 내는 대화 흐름."""
+
+    def __init__(self, **_kwargs):
+        self.covered = set()
+        self.asked = set()
+        self.user_count = 0
+
+    def judge_remaining(self):
+        return ""
+
+    def decide(self, judge, user_text, last_noah_text=""):
+        from app.backend.services.convo_flow import FlowDecision
+
+        self.user_count += 1
+        return FlowDecision(
+            memo="이번에 할 것: 끝인사 / 이모지 하나 / 대화 종료",
+            step="끝인사",
+            flow="자유",
+            ending=True,
+        )
+
+
+def test_server_ordered_ending_closes_even_early_and_without_token(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [3]
+    _enable_judge(monkeypatch, JudgeResult())
+    monkeypatch.setattr(emotion_ws, "ConvoFlow", _EndingFlow)
+    # 노아가 [[CONFIRM_CLOSE]]를 빠뜨려도, 이른 턴(user_order < MIN_CLOSE_ORDER)이어도 서버가 끝낸다.
+    seen = _capture_stream(monkeypatch, "오늘 얘기해줘서 고마워")
+
+    with _open_ws(client) as ws:
+        _send_message_and_collect(
+            ws, "응 그래 고마워", ["message_start", "message_delta", "message_end", "message"]
+        )
+        _receive_non_step_event(ws)  # close 관련 후속 이벤트
+
+    assert seen["conversation"][-1][1].endswith("대화 종료]")
+    assert store.session.ended_at is not None
+
+
+def test_close_token_at_early_turn_is_suppressed_without_server_ending(ws_harness, monkeypatch):
     from app.backend.services.judge_service import JudgeResult
 
     store, client = ws_harness
@@ -507,11 +615,33 @@ def test_close_token_at_early_turn_is_suppressed_without_judge_approval(ws_harne
     assert store.session.ended_at is None
 
 
-def test_close_token_at_early_turn_closes_when_judge_confirmed_end(ws_harness, monkeypatch):
+# ---- 구형 경로(CONVO_FLOW_ENABLED=false): 판단 결과를 매 턴 그대로 메모로 ----
+
+def test_legacy_mode_memo_follows_judge_output_directly(ws_harness, monkeypatch):
     from app.backend.services.judge_service import JudgeResult
 
     store, client = ws_harness
     store.current_steps = [3]
+    monkeypatch.setattr(emotion_ws.CFG, "CONVO_FLOW_ENABLED", False)
+    _enable_judge(monkeypatch, JudgeResult(read="반어", thread="언제부터인지"))
+    seen = _capture_stream(monkeypatch)
+
+    with _open_ws(client) as ws:
+        _send_message_and_collect(
+            ws, "아 진짜 좋네", ["message_start", "message_delta", "message_end", "message"]
+        )
+
+    assert seen["conversation"][-1][1].startswith(
+        "아 진짜 좋네\n\n[진행 메모: 읽기: 반어 / 더 들어가 볼 것: 언제부터인지"
+    )
+
+
+def test_legacy_mode_closes_when_judge_confirmed_end(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [3]
+    monkeypatch.setattr(emotion_ws.CFG, "CONVO_FLOW_ENABLED", False)
     _enable_judge(monkeypatch, JudgeResult(end_ok="예"))
     seen = _capture_stream(monkeypatch, store.with_reserved_close_token("오늘은 여기까지"))
 
