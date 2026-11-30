@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Optional
 
 from app.backend.services.flow_phrases import (
+    ASK_HINT,
     CANCEL_CLOSE,
     DECLINED,
     FIRST_HI,
@@ -470,7 +471,7 @@ def _deep_turn(S, J, uc, thread, deeper, insight, use_insight, use_deeper, just_
         return f"짚어 줄 것: {insight}", "핵심 짚기"
     if ask_ok:
         S.asked.add(J.ask_item)
-        return f"물어볼 것: {ask} (방금 한 말에 이어서, 일상 말로)", f"단계: {J.ask_item}"
+        return f"물어볼 것: {ask} ({ASK_HINT})", f"단계: {J.ask_item}"
     if not just_switched and use_deeper:
         S.deeper_used += 1
         S.deeper_at = uc

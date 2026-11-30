@@ -138,7 +138,7 @@ def test_offer_then_accept_starts_steps_and_asks_next_item():
     _into_steps(r)
     d = r.say(LONG, JudgeResult(accept="예", ask_item="감정", ask="그때 어땠는지"))
     assert d.note == "정리 시작" and r.state["flow"] == "단계"
-    assert d.stage == "단계: 감정" and "물어볼 것: 그때 어땠는지" in d.memo
+    assert d.stage == "단계: 감정" and f"물어볼 것: 그때 어땠는지 ({cf.ASK_HINT})" in d.memo
     assert "감정" in r.state["asked"]
 
 
