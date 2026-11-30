@@ -75,6 +75,8 @@ def _conversation_from_steps(steps: list[object]) -> list[tuple[str, str]]:
 
 @pytest.fixture
 def ws_harness(monkeypatch):
+    # 셸·.env의 APP_ENV와 상관없이 운영처럼(flow_debug 없음) 돈다. 필요한 테스트만 True로 덮어쓴다.
+    monkeypatch.setattr(emotion_ws, "is_test_runtime", lambda: False)
     store = MemoryStore()
     fake_db = FakeDB(store)
 
@@ -218,6 +220,8 @@ def ws_harness(monkeypatch):
     monkeypatch.setattr(emotion_ws, "get_task_prompt", lambda: "task")
     monkeypatch.setattr(emotion_ws, "is_activity_turn", lambda **_kwargs: False)
     monkeypatch.setattr(emotion_ws, "stream_noa_response", fake_stream_noa_response)
+    # 고쳐 쓰기는 기본으로 초안을 그대로 돌려준다(실제 LLM을 부르지 않게). 검증하는 테스트가 덮어쓴다.
+    monkeypatch.setattr(emotion_ws, "rewrite_noa_reply", lambda *, draft, **_kw: draft)
     monkeypatch.setattr(emotion_ws, "greeting_pick_greeting_message", fake_pick_greeting_message)
     monkeypatch.setattr(emotion_ws, "session_commit_opening_message", fake_commit_opening_message)
     monkeypatch.setattr(emotion_ws, "session_load_flow_state", lambda _db, _sid: store.flow_state)
@@ -760,3 +764,317 @@ def test_turn_log_hides_content_when_detail_is_off(ws_harness, monkeypatch, capl
 
     line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("WS flow |"))
     assert "judge=ok" in line and "비밀 읽기" not in line
+
+
+# ---- 노아 답 다듬기(고쳐 쓰기) / 액티비티 억제 ----
+
+_TURN = ["message_start", "message_delta", "message_end", "message"]
+_CHOICE_DRAFT = "반가워, 잠잠한 편이야, 아니면 바깥이 시끄러웠어?"
+
+
+def _stub_rewrite(monkeypatch, result):
+    calls = []
+
+    def fake_rewrite(*, instruction, draft, **_kwargs):
+        calls.append({"instruction": instruction, "draft": draft})
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(emotion_ws, "rewrite_noa_reply", fake_rewrite)
+    return calls
+
+
+def test_choice_question_is_rewritten_and_sent_as_one_delta(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+    from app.backend.services.reply_polish import REWRITE_CHOICE
+
+    store, client = ws_harness
+    store.current_steps = [1]
+    _enable_judge(monkeypatch, JudgeResult())
+    _capture_stream(monkeypatch, _CHOICE_DRAFT)
+    calls = _stub_rewrite(monkeypatch, "반가워 🌿 오늘은 어땠어?ㅠㅠ 😀")  # 고친 답도 정리한다
+
+    with _open_ws(client) as ws:
+        events = _send_message_and_collect(ws, "반가워", _TURN)
+
+    assert len(calls) == 1 and REWRITE_CHOICE in calls[0]["instruction"]
+    assert calls[0]["draft"] == "반가워 잠잠한 편이야 아니면 바깥이 시끄러웠어?"  # 정리한 초안을 고쳐 쓴다
+    assert events[1]["delta"] == events[3]["message"] == "반가워 🌿 오늘은 어땠어?"
+    assert store.steps[-1].gpt_response == "반가워 🌿 오늘은 어땠어?"
+
+
+def test_rewrite_failure_sends_the_tidied_draft(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [1]
+    _enable_judge(monkeypatch, JudgeResult())
+    _capture_stream(monkeypatch, _CHOICE_DRAFT)
+    calls = _stub_rewrite(monkeypatch, RuntimeError("llm down"))
+
+    with _open_ws(client) as ws:
+        events = _send_message_and_collect(ws, "반가워", _TURN)
+
+    assert len(calls) == 1
+    assert events[3]["message"] == "반가워 잠잠한 편이야 아니면 바깥이 시끄러웠어?"
+
+
+def test_no_rewrite_call_when_reply_needs_no_fix(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [1]
+    _enable_judge(monkeypatch, JudgeResult())
+    _capture_stream(monkeypatch, "반가워. 오늘은 어땠어?")
+    calls = _stub_rewrite(monkeypatch, "쓰이면 안 됨")
+
+    with _open_ws(client) as ws:
+        events = _send_message_and_collect(ws, "반가워", _TURN)
+
+    assert calls == [] and events[3]["message"] == "반가워. 오늘은 어땠어?"
+
+
+def test_keyword_activity_is_not_injected_while_flow_is_on(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [1]
+    _enable_judge(monkeypatch, JudgeResult())
+    original = emotion_ws.session_prepare_message_context
+
+    def wants_activity(*args, **kwargs):
+        return {**original(*args, **kwargs), "want_activity": True}
+
+    monkeypatch.setattr(emotion_ws, "session_prepare_message_context", wants_activity)
+    seen = {}
+
+    def fake_stream(**kwargs):
+        seen["task_prompt"] = kwargs["task_prompt"]
+        yield "그랬구나. 무슨 일 있었어?"
+
+    monkeypatch.setattr(emotion_ws, "stream_noa_response", fake_stream)
+
+    with _open_ws(client) as ws:
+        _send_message_and_collect(ws, "무기력해", _TURN)
+
+    assert seen["task_prompt"] is None  # 하네스의 커밋 가짜가 add_activity_marker=False도 확인한다
+
+
+def test_safety_turn_skips_the_choice_rewrite(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [1]
+    _enable_judge(monkeypatch, JudgeResult(risk=True))
+    seen = _capture_stream(monkeypatch, "걱정돼. 아니면 지금 109에 전화해 볼래?")
+    calls = _stub_rewrite(monkeypatch, "쓰이면 안 됨")
+
+    with _open_ws(client) as ws:
+        events = _send_message_and_collect(ws, "사라지고 싶어", _TURN)
+
+    assert "109" in seen["conversation"][-1][1]  # 안전 메모가 노아에게 갔다
+    assert calls == [] and events[3]["message"] == "걱정돼. 아니면 지금 109에 전화해 볼래?"
+
+
+def test_rewrite_keeps_the_agreed_close_and_strips_the_token(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [1]
+    _enable_judge(monkeypatch, JudgeResult(end_ok="예"))
+    _capture_stream(monkeypatch, f"고마워 오늘은 여기까지, 아니면 더 할래? {emotion_ws.RESERVED_CONFIRM_CLOSE_TOKEN}")
+    calls = _stub_rewrite(monkeypatch, f"고마워 오늘은 여기까지 하자. {emotion_ws.RESERVED_CONFIRM_CLOSE_TOKEN}")
+
+    with _open_ws(client) as ws:
+        events = _send_message_and_collect(ws, "응 고마워", _TURN)
+        _receive_non_step_event(ws)
+
+    assert len(calls) == 1 and emotion_ws.RESERVED_CONFIRM_CLOSE_TOKEN not in calls[0]["draft"]
+    assert events[1]["delta"] == events[3]["message"] == "고마워 오늘은 여기까지 하자."
+    assert store.session.ended_at is not None
+
+
+def test_rewrite_timeout_sends_the_tidied_draft(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [1]
+    _enable_judge(monkeypatch, JudgeResult())
+    _capture_stream(monkeypatch, _CHOICE_DRAFT)
+    _stub_rewrite(monkeypatch, TimeoutError("rewrite timed out"))
+
+    with _open_ws(client) as ws:
+        events = _send_message_and_collect(ws, "반가워", _TURN)
+
+    assert events[3]["message"] == "반가워 잠잠한 편이야 아니면 바깥이 시끄러웠어?"
+
+
+def test_no_rewrite_when_judge_flow_is_off(ws_harness, monkeypatch):
+    store, client = ws_harness
+    store.current_steps = [1]
+    monkeypatch.setattr(emotion_ws.CFG, "JUDGE_ENABLED", False)
+    _capture_stream(monkeypatch, _CHOICE_DRAFT)
+    calls = _stub_rewrite(monkeypatch, "쓰이면 안 됨")
+
+    with _open_ws(client) as ws:
+        events = _send_message_and_collect(ws, "반가워", _TURN)
+
+    assert calls == [] and events[3]["message"] == "반가워 잠잠한 편이야 아니면 바깥이 시끄러웠어?"
+
+
+def _with_previous_noah_reply(monkeypatch, noah_text):
+    original = emotion_ws.session_prepare_message_context
+
+    def with_history(*args, **kwargs):
+        prep = original(*args, **kwargs)
+        # 판단기 대화의 끝을 [예전 사용자 말, 직전 노아 답, 이번 사용자 말]로 둔다.
+        prep["judge_conversation"] = [("user", "예전 말"), ("assistant", noah_text), prep["conversation"][-1]]
+        return prep
+
+    monkeypatch.setattr(emotion_ws, "session_prepare_message_context", with_history)
+
+
+def test_banned_ending_hidden_behind_tidied_marks_is_still_caught(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [3]
+    _enable_judge(monkeypatch, JudgeResult())
+    _with_previous_noah_reply(monkeypatch, "그랬구나.")
+    _capture_stream(monkeypatch, "많이 힘들었구나ㅠㅠ 오늘은 어땠어?")
+    calls = _stub_rewrite(monkeypatch, "많이 힘들었지. 오늘은 어땠어?")
+
+    with _open_ws(client) as ws:
+        events = _send_message_and_collect(ws, "회사에서 혼났어", _TURN)
+
+    assert len(calls) == 1 and "~구나로 끝나는 말은 쓰지 않는다" in calls[0]["instruction"]
+    assert events[3]["message"] == "많이 힘들었지. 오늘은 어땠어?"
+
+
+@pytest.mark.parametrize(
+    ("fixed", "ending_left"),
+    [("그렇구나. 뭘 해도 버거운 날이야.", "-"), ("그렇구나. 버거울 수 있겠다.", "겠다")],
+)
+def test_banned_ending_in_reply_is_rewritten_and_logged(ws_harness, monkeypatch, caplog, fixed, ending_left):
+    import logging
+
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [3]
+    _enable_judge(monkeypatch, JudgeResult())
+    _with_previous_noah_reply(monkeypatch, "많이 지쳤겠다.")
+    _capture_stream(monkeypatch, "그렇구나. 버거울 수 있겠다.")
+    calls = _stub_rewrite(monkeypatch, fixed)
+
+    with caplog.at_level(logging.INFO, logger=emotion_ws.logger.name):
+        with _open_ws(client) as ws:
+            events = _send_message_and_collect(ws, "그냥 아무것도 하기 싫어", _TURN)
+
+    assert len(calls) == 1
+    assert "~겠다로 끝나는 말은 쓰지 않는다" in calls[0]["instruction"]
+    assert events[3]["message"] == fixed
+    line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("WS reply rewrite |"))
+    assert "rules=ending" in line and f"ending_left={ending_left}" in line
+    assert "draft=" in line and "fixed=" in line
+
+
+def test_rewrite_log_hides_text_when_detail_is_off(ws_harness, monkeypatch, caplog):
+    import logging
+
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [3]
+    monkeypatch.setattr(emotion_ws.CFG, "FLOW_MEMO_LOG", False)
+    _enable_judge(monkeypatch, JudgeResult())
+    _with_previous_noah_reply(monkeypatch, "많이 지쳤겠다.")
+    _capture_stream(monkeypatch, "그렇구나. 버거울 수 있겠다.")
+    _stub_rewrite(monkeypatch, "그렇구나. 뭘 해도 버거운 날이야.")
+
+    with caplog.at_level(logging.INFO, logger=emotion_ws.logger.name):
+        with _open_ws(client) as ws:
+            _send_message_and_collect(ws, "그냥 아무것도 하기 싫어", _TURN)
+
+    line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("WS reply rewrite |"))
+    assert "rules=ending" in line and "버거" not in line
+
+
+def test_banned_endings_reach_the_rewrite_for_other_rules(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [3]
+    _enable_judge(monkeypatch, JudgeResult())
+    _with_previous_noah_reply(monkeypatch, "많이 지쳤겠다.")
+    _capture_stream(monkeypatch, _CHOICE_DRAFT)
+    calls = _stub_rewrite(monkeypatch, "반가워 오늘은 어땠어?")
+
+    with _open_ws(client) as ws:
+        _send_message_and_collect(ws, "반가워", _TURN)
+
+    assert len(calls) == 1 and "다시 쓴 답에도 ~겠다로 끝나는 말은 쓰지 않는다" in calls[0]["instruction"]
+
+
+# ---- 테스트 런타임 전용 단계 이벤트(flow_debug) ----
+
+
+def _collect_turn_events(ws, text):
+    ws.send_json({"type": "message", "text": text})
+    events = []
+    while True:
+        event = ws.receive_json()
+        events.append(event)
+        if event["type"] == "message":
+            return events
+
+
+def test_flow_debug_is_sent_on_test_runtime(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [3]
+    monkeypatch.setattr(emotion_ws, "is_test_runtime", lambda: True)
+    _enable_judge(monkeypatch, JudgeResult(read="반어", covered=("감정",)))
+    _capture_stream(monkeypatch)
+
+    with _open_ws(client) as ws:
+        events = _collect_turn_events(ws, "아 진짜 좋네")
+
+    types = [e["type"] for e in events]
+    assert types.index("message_start") < types.index("flow_debug") < types.index("message_delta")
+    debug = events[types.index("flow_debug")]
+    assert debug["stage"] == "첫 말" and debug["flow"] == "자유" and debug["judge_ok"] is True
+    assert debug["covered"] == ["감정"] and debug["judge"]["read"] == "반어"
+    assert debug["memo"].startswith("[진행 메모:")
+
+
+def test_flow_debug_is_not_sent_outside_test_runtime(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [3]
+    monkeypatch.setattr(emotion_ws, "is_test_runtime", lambda: False)
+    _enable_judge(monkeypatch, JudgeResult())
+    _capture_stream(monkeypatch)
+
+    with _open_ws(client) as ws:
+        events = _collect_turn_events(ws, "안녕")
+
+    assert "flow_debug" not in [e["type"] for e in events]
+
+
+def test_flow_debug_payload_reports_wrap_position_and_judge_failure():
+    from app.backend.services.convo_flow import FlowDecision
+
+    decision = FlowDecision(
+        "[진행 메모: x]",
+        {"flow": "단계", "covered": ["상황"], "asked": ["기준"], "wrap": ["핵심", "바람"], "wrap_idx": 1},
+        stage="마무리:바람",
+    )
+    payload = emotion_ws.flow_debug_payload(None, decision, user_count=8, elapsed_ms=12)
+    assert payload["wrap"] == ["핵심", "바람"] and payload["wrap_idx"] == 1
+    assert payload["judge_ok"] is False and payload["judge"] == {}
+    none_wrap = emotion_ws.flow_debug_payload(None, FlowDecision("", {"flow": "자유"}), user_count=1, elapsed_ms=0)
+    assert none_wrap["wrap"] == [] and none_wrap["wrap_idx"] is None

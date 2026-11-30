@@ -5,11 +5,11 @@
 
 상태는 JSON(dict)으로 세션에 저장한다(EmotionSession.flow_state). 이 모듈은 DB·LLM 없는 순수 로직이다.
 
-  자유 ──(offer, 4번째 말 이후, 1회)──▶ 제안함 ──(accept=예)──▶ 단계(같이 정리)
+  자유 ──(offer, 4번째 말 이후, 1회)──▶ 제안함 ──(아니오가 아니면)──▶ 단계(같이 정리)
     ▲                                    └─(아니오)─▶ 자유(다시 제안 안 함)
     └─────────(끝인사 직전 end_ok=아니오)──── 마무리(핵심→바람→해주고픈말→마무리→끝인사)
-  자유/단계 → 마무리: 판단기 wrap, 사용자 말 FLOW_MAX_TURNS 이상(짧은 답), +8(노아가 먼저 끝냄),
-  정리 중 필수 항목을 다 묻거나 FLOW_DEEP_MAX_TURNS 경과.
+  자유 → 마무리: 판단기 wrap, 사용자 말 FLOW_MAX_TURNS 이상(짧은 답), +8(노아가 먼저 끝냄).
+  단계 → 마무리: 필수 항목을 다 묻거나, 정리 시작 뒤 FLOW_DEEP_MAX_TURNS를 넘김.
 """
 from __future__ import annotations
 
@@ -26,6 +26,8 @@ from app.backend.services.flow_phrases import (
     HOLD_CLOSE,
     OFFER,
     OPEN,
+    SAFETY,
+    THREAD_NO_GUESS,
     WRAP_CLOSE_LIGHT,
     WRAP_END_FIRST,
     WRAP_GOAL,
@@ -53,14 +55,21 @@ REQUIRED_ITEMS = ORDER_AUTO
 
 _WRAP_STEPS = tuple(WRAP_GOAL)
 ENDING_STEPS = ("끝인사", "먼저끝내기")
+# 판단기 risk 턴의 단계 이름(WS는 이 턴에 고르기 질문·감정 말 고쳐 쓰기를 하지 않는다).
+STAGE_SAFETY = "안전"
 
 # 노아가 같은 어미를 반복하지 않도록, 직전 답에 쓰인 어미를 알려 준다.
-_ENDINGS = (
-    ("겠다", re.compile(r"겠다(?=[\s.,!?~…]|$)")),
-    ("겠네", re.compile(r"겠네(?=[\s.,!?~…]|$)")),
-    ("것 같아", re.compile(r"것 같아(?=[\s.,!?~…]|$)")),
-    ("구나", re.compile(r"구나(?=[\s.,!?~…]|$)")),
+# 뒤에 한글 음절이 이어지지 않으면 어미로 본다(좋겠다는·같아요는 아님, 구나🌙·겠다ㅋㅋ는 어미).
+# 친구나·누구나의 '구나'는 어미가 아니다.
+_ENDINGS = tuple(
+    (k, re.compile(before + re.escape(k) + r"(?![가-힣])"))
+    for k, before in (("겠다", ""), ("겠네", ""), ("것 같아", ""), ("구나", r"(?<![친누])"))
 )
+
+
+def endings_in(text: str) -> list[str]:
+    """노아 답에 쓰인 반복 주의 어미(_ENDINGS 순서). 메모의 '이번엔 ~ 쓰지 않기'와 답 검사가 함께 쓴다."""
+    return [k for k, rx in _ENDINGS if rx.search(text or "")]
 _WISH_RE = re.compile(r"(좋겠다|좋겠어|바랐|바랬|바래|원했|해줬으면|해주길|있어줬음|있어주길)")
 _VAGUE_RE = re.compile(r"(그냥|몰라|모르겠|이것저것|글쎄|별로|딱히|^음|^응$|^어$)")
 _GREETING_RE = re.compile(r"^(안녕|하이|ㅎㅇ|hi|hello|반가|왔어|나 왔)", re.IGNORECASE)
@@ -170,6 +179,7 @@ class FlowDecision:
     stage: str = ""                # 로그용(대화/핵심 짚기/마무리/끝인사 …)
     note: str = ""                 # 흐름이 바뀐 사유(로그용)
     dropped: tuple[str, ...] = ()  # 노아 대사처럼 보여 버린 판단기 칸
+    avoid_endings: tuple[str, ...] = ()  # 메모로 이번 답에 쓰지 말라고 한 어미(답 검사용)
 
 
 # ── 한 턴 결정 ──────────────────────────────────────────────────────
@@ -255,12 +265,9 @@ def decide_flow(
     - user_count: 이번 말을 포함한 사용자 발화 수.
     - 판단 실패(None): 빈 판단으로 진행한다. 첫 말 메모, 길이 상한 같은 서버 규칙은 판단기 없이도
       돌고, 마무리 동의 여부를 모르는 '끝인사' 직전에는 세션을 끝내지 않고 보류한다.
-    - risk: 메모 없이 상태를 그대로 둔다(안전 규칙은 노아 프롬프트가 우선한다).
+    - risk: 흐름을 멈추는 안전 메모만 붙인다. 나온 항목·바람·정리 제안 신호를 쌓고 단계는 그대로 둔다(데모와 같다).
     """
     st0 = normalize_flow_state(state)
-    if judge is not None and judge.risk:
-        return FlowDecision("", st0, stage="보류")
-
     failed = judge is None
     J = judge or JudgeResult()
     S = _Flow.from_state(st0)
@@ -277,6 +284,13 @@ def decide_flow(
         S.covered.add("바람")
     if J.offer:
         S.signals += 1
+    if J.risk:
+        # 정리 제안에 답할 차례였다면 제안은 거둔다(다음 말을 수락으로 읽지 않게). 다시 제안하지는 않는다.
+        if S.flow == FLOW_OFFERED:
+            S.flow = FLOW_FREE
+        return FlowDecision(
+            _wrap_memo([f"이번에 할 것: {SAFETY}", "이모지 없음"]), S.to_state(), stage=STAGE_SAFETY
+        )
 
     read = J.read.strip()
     thread = J.thread.strip()
@@ -327,9 +341,9 @@ def decide_flow(
     just_switched = False
     if not S.wrap:
         if S.flow == FLOW_OFFERED:
-            # 제안에 분명히 좋다고 했을 때만 정리로 들어간다. 답이 없거나 딴 얘기면 자유 대화로
-            # 돌아가고(판단기 실패 포함), 싫다고 하면 다시 제안하지 않는다.
-            if J.accept == "예" or J.want_deep:
+            # 싫다고 하지 않았으면 정리로 들어간다(하던 얘기를 이어 가도 수락으로 본다). 판단기가
+            # 실패해 답을 모를 때만 자유 대화로 돌아가고, 싫다고 하면 다시 제안하지 않는다.
+            if J.want_deep or (not failed and J.accept != "아니오"):
                 S.flow, S.deep_at, just_switched = FLOW_DEEP, uc, True
                 note = "정리 시작"
             elif J.accept == "아니오":
@@ -370,7 +384,7 @@ def decide_flow(
         and S.wrap_hold < 2
         and thread
     ):
-        memo, step = f"이어갈 거리: {thread}", "정리 중 이어가기"
+        memo, step = _thread_memo(thread), "정리 중 이어가기"
         S.wrap_hold += 1
     elif S.wrap:
         w = S.next_wrap_step()
@@ -433,7 +447,7 @@ def _free_turn(S, J, text, uc, thread, deeper, insight, use_insight, use_deeper,
         S.deeper_at = uc
         S.q_streak += 1
     else:
-        memo = f"이어갈 거리: {thread}" if thread else ""
+        memo = _thread_memo(thread) if thread else ""
         S.q_streak = S.q_streak + 1 if thread else 0
     return memo, step
 
@@ -444,9 +458,9 @@ def _deep_turn(S, J, uc, thread, deeper, insight, use_insight, use_deeper, just_
     has_next = any(i not in S.covered and i not in S.asked for i in ORDER_AUTO)
     ask = J.ask.strip()
     ask_ok = bool(ask) and J.ask_item in remaining
-    timed_out = S.deep_at >= 0 and uc - S.deep_at >= FLOW_DEEP_MAX_TURNS
+    timed_out = S.deep_at >= 0 and uc - S.deep_at > FLOW_DEEP_MAX_TURNS
 
-    if not has_next or timed_out or J.wrap:
+    if not has_next or timed_out:
         S.start_wrap(uc, deep=True)
         return "", "대화"
     if not just_switched and use_insight:
@@ -462,8 +476,12 @@ def _deep_turn(S, J, uc, thread, deeper, insight, use_insight, use_deeper, just_
         S.deeper_at = uc
         return f"더 들어가 볼 것: {deeper}", "깊이"
     if thread:
-        return f"이어갈 거리: {thread}", "이어가기"
+        return _thread_memo(thread), "이어가기"
     return "", "이어가기"
+
+
+def _thread_memo(thread: str) -> str:
+    return f"이어갈 거리: {thread} ({THREAD_NO_GUESS})"
 
 
 def _finish(S, memo, step, text, last_noah_text, J, uc, note, *, read: str = "") -> FlowDecision:
@@ -471,9 +489,9 @@ def _finish(S, memo, step, text, last_noah_text, J, uc, note, *, read: str = "")
     if read and step not in ENDING_STEPS:
         memo = _join(f"읽기: {read}", memo)
     ending = step in ENDING_STEPS
-    over = [f"~{k}" for k, rx in _ENDINGS if rx.search(last_noah_text or "")] if uc > 1 else []
-    if over:
-        memo = _join(memo, f"이번엔 {', '.join(over)} 쓰지 않기")
+    avoid = endings_in(last_noah_text) if uc > 1 else []
+    if avoid:
+        memo = _join(memo, f"이번엔 {', '.join(f'~{k}' for k in avoid)} 쓰지 않기")
     emoji_ok = uc <= 2 or step in ("마무리", "끝인사", "먼저끝내기")
     memo = _join(memo, "이모지 하나" if emoji_ok else "이모지 없음")
     if ending:
@@ -488,4 +506,5 @@ def _finish(S, memo, step, text, last_noah_text, J, uc, note, *, read: str = "")
         stage=f"마무리:{step}" if step in _WRAP_STEPS else step,
         note=note,
         dropped=tuple(S.dropped),
+        avoid_endings=tuple(avoid),
     )
