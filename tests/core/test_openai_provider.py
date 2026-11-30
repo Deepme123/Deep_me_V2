@@ -285,3 +285,106 @@ def test_responses_input_uses_output_text_for_assistant_history():
     assert payload[0]["content"] == [{"type": "input_text", "text": "System"}]
     assert payload[1]["content"] == [{"type": "output_text", "text": "Earlier reply"}]
     assert payload[2]["content"] == [{"type": "input_text", "text": "Latest user message"}]
+
+
+def _delta_event(text):
+    return SimpleNamespace(type="response.output_text.delta", delta=text)
+
+
+def test_gpt6_is_reasoning_model_and_sends_effort_without_temperature(monkeypatch):
+    from app.core.llm import LLMRequestOptions
+
+    monkeypatch.delenv("LLM_REASONING_EFFORT", raising=False)
+    responses = FakeResponsesAPI(stream_result=FakeStreamContext([_delta_event("ok")]))
+    client = FakeClient(responses=responses, chat_result=[])
+    provider = OpenAIProvider(settings=_build_settings("gpt-6-luna"), client=client)
+
+    out = "".join(
+        provider.stream_text(
+            messages=[LLMMessage(role="user", content="hi")],
+            options=LLMRequestOptions(temperature=0.7, reasoning_effort="low"),
+        )
+    )
+
+    assert out == "ok"
+    call = responses.stream_calls[0]
+    assert call["model"] == "gpt-6-luna"
+    assert "temperature" not in call
+    assert call["reasoning"] == {"effort": "low"}
+
+
+def test_reasoning_effort_defaults_from_env(monkeypatch):
+    monkeypatch.setenv("LLM_REASONING_EFFORT", "low")
+    responses = FakeResponsesAPI(stream_result=FakeStreamContext([_delta_event("ok")]))
+    provider = OpenAIProvider(
+        settings=_build_settings("gpt-6-luna"), client=FakeClient(responses=responses, chat_result=[])
+    )
+    "".join(provider.stream_text(messages=[LLMMessage(role="user", content="hi")]))
+    assert responses.stream_calls[0]["reasoning"] == {"effort": "low"}
+
+
+def test_extra_reasoning_prefixes_from_env(monkeypatch):
+    monkeypatch.setenv("LLM_REASONING_MODEL_PREFIXES", "luna-")
+    provider = OpenAIProvider(settings=_build_settings("x"), client=object())
+    assert provider._is_reasoning_model("luna-1")
+    assert provider._is_reasoning_model("gpt-6-luna")
+    assert not provider._is_reasoning_model("gpt-4o-mini")
+
+
+class _RejectTemperatureChat:
+    """temperature가 들어오면 BadRequestError를 내고, 빼면 성공하는 chat API."""
+
+    def __init__(self):
+        self.calls = []
+
+    def create(self, **kwargs):
+        import httpx
+        from app.core.llm.openai_provider import BadRequestError
+
+        self.calls.append(dict(kwargs))
+        if "temperature" in kwargs:
+            request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+            raise BadRequestError(
+                "Unsupported value: 'temperature' does not support 0.0",
+                response=httpx.Response(400, request=request),
+                body=None,
+            )
+        return [_make_chunk("ok")]
+
+
+def test_unknown_model_retries_without_temperature_and_remembers(monkeypatch):
+    from app.core.llm import openai_provider as op
+
+    monkeypatch.setattr(op, "_TEMPERATURE_REJECTED_MODELS", set())
+    chat = _RejectTemperatureChat()
+    client = SimpleNamespace(responses=FakeResponsesAPI(), chat=SimpleNamespace(completions=chat))
+    provider = OpenAIProvider(settings=_build_settings("mystery-model"), client=client)
+    messages = [LLMMessage(role="user", content="hi")]
+
+    assert "".join(provider.stream_text(messages=messages)) == "ok"
+    assert "temperature" in chat.calls[0] and "temperature" not in chat.calls[1]
+
+    # 한 번 거절된 모델은 다음 호출부터 처음부터 temperature 없이 보낸다.
+    chat.calls.clear()
+    assert "".join(provider.stream_text(messages=messages)) == "ok"
+    assert len(chat.calls) == 1 and "temperature" not in chat.calls[0]
+
+
+def test_per_request_reasoning_effort_overrides_env_default(monkeypatch):
+    monkeypatch.setenv("LLM_REASONING_EFFORT", "high")
+    responses = FakeResponsesAPI(stream_result=FakeStreamContext([]))
+    provider = OpenAIProvider(
+        settings=_build_settings("gpt-6-luna"), client=FakeClient(responses=responses)
+    )
+
+    from app.core.llm import LLMRequestOptions
+
+    list(
+        provider.stream_text(
+            messages=[LLMMessage(role="user", content="hi")],
+            options=LLMRequestOptions(reasoning_effort="low"),
+        )
+    )
+
+    assert responses.stream_calls[0]["reasoning"] == {"effort": "low"}
+    assert "temperature" not in responses.stream_calls[0]

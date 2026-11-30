@@ -97,9 +97,15 @@ WS_MAX_USER_TEXT_LEN=8192          # 최대 입력 크기 (bytes)
 MIN_CLOSE_ORDER=16                 # [[CONFIRM_CLOSE]] 마커를 유효하게 인정하는 최소 user_order
 JUDGE_ENABLED=true                 # 판단기(진행 메모) 사용 여부
 JUDGE_MODEL=                       # 판단기 전용 모델(비우면 LLM_MODEL). 가벼운 모델 권장
-JUDGE_TIMEOUT_SEC=8                # 판단기 호출 타임아웃(초). 초과 시 메모 없이 진행
-JUDGE_MAX_TOKENS=1000              # 판단기 출력 토큰 상한
+JUDGE_TIMEOUT_SEC=20               # 판단기 호출 타임아웃(초). 초과 시 판단 없이(서버 규칙만) 진행
+JUDGE_MAX_TOKENS=3000              # 판단기 출력 토큰 상한(추론 모델은 추론 토큰도 포함이라 넉넉히)
+JUDGE_REASONING_EFFORT=            # 판단기 호출에만 쓰는 reasoning effort(비우면 LLM_REASONING_EFFORT). 데모는 low
+FLOW_MEMO_LOG=true                 # 턴별 로그에 판단 JSON/진행 메모 내용(사용자 말 포함)을 남길지. false면 단계·시간만
+FLOW_MAX_TURNS=14                  # 자유 대화 마무리 상한(사용자 말 수). +8번째에 노아가 먼저 끝냄
+FLOW_OFFER_MIN_USER_COUNT=4        # 정리 제안을 시작하는 최소 사용자 말 수
+FLOW_DEEP_MAX_TURNS=9              # 정리(같이 정리하기) 최대 턴 수. 정리 시작 뒤 이 턴 수를 넘기면 마무리
 JUDGE_MAX_MESSAGES=80              # 판단기가 보는 최근 발화 수 상한
+REPLY_REWRITE_TIMEOUT=20           # 노아 답 고쳐 쓰기(고르기 질문 등) 호출 타임아웃(초). 넘기면 고치지 않은 답을 보냄
 GREETING_DELAY_MIN_SEC=1.0         # 연결 직후 서버가 인사 메시지를 보내기 전 최소 대기(초)
 GREETING_DELAY_MAX_SEC=2.0         # 위 최대 대기(초)
 ACTIVITY_STEP_TYPE=activity_suggest   # 액티비티 제안 마커 스텝의 step_type 값
@@ -110,7 +116,7 @@ WEB_TEST_USER_EMAIL=webtest@local  # 위 옵션 켰을 때 사용할 익명 유�
 WEB_TEST_USER_NAME=Web Test User
 LEAK_GUARD_NGRAM=20                # 시스템 프롬프트 유출 방지 필터의 n-gram 크기
 LEAK_GUARD_MIN_MATCH=3
-LEAK_GUARD_MODE=mask               # mask | block 등
+LEAK_GUARD_MODE=mask               # mask | drop. 노아 답 전체에 한 번 적용하므로 drop이면 걸린 답 전체가 빠져 그 턴이 버려짐
 RATELIMIT_ENABLED=true             # false면 전체 레이트리밋 비활성 (tests/conftest.py가 테스트 시 false로 설정)
 ```
 

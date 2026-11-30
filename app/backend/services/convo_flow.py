@@ -1,0 +1,511 @@
+"""대화 흐름(상태 기계) — 판단기 JSON을 노아 진행 메모로 바꾸는 규칙.
+
+데모 HTML(하이브리드 1.2)의 sendUser()에 있던 규칙을 서버로 옮긴 것이다. 판단기는 "무엇이
+보이는지"만 말하고, 언제 무엇을 시킬지(횟수 제한, 간격, 순서, 마무리 단계)는 여기서 정한다.
+
+상태는 JSON(dict)으로 세션에 저장한다(EmotionSession.flow_state). 이 모듈은 DB·LLM 없는 순수 로직이다.
+
+  자유 ──(offer, 4번째 말 이후, 1회)──▶ 제안함 ──(아니오가 아니면)──▶ 단계(같이 정리)
+    ▲                                    └─(아니오)─▶ 자유(다시 제안 안 함)
+    └─────────(끝인사 직전 end_ok=아니오)──── 마무리(핵심→바람→해주고픈말→마무리→끝인사)
+  자유 → 마무리: 판단기 wrap, 사용자 말 FLOW_MAX_TURNS 이상(짧은 답), +8(노아가 먼저 끝냄).
+  단계 → 마무리: 필수 항목을 다 묻거나, 정리 시작 뒤 FLOW_DEEP_MAX_TURNS를 넘김.
+"""
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from typing import Any, Iterable, Optional
+
+from app.backend.services.flow_phrases import (
+    ASK_HINT,
+    CANCEL_CLOSE,
+    DECLINED,
+    FIRST_HI,
+    FIRST_MOOD,
+    HOLD_CLOSE,
+    OFFER,
+    OPEN,
+    SAFETY,
+    THREAD_NO_GUESS,
+    WRAP_CLOSE_LIGHT,
+    WRAP_END_FIRST,
+    WRAP_GOAL,
+    WRAP_LIGHT,
+    WRAP_ORDER,
+)
+from app.backend.services.judge_types import CARD_ITEMS, JudgeResult
+
+FLOW_FREE = "자유"
+FLOW_OFFERED = "제안함"
+FLOW_DEEP = "단계"
+FLOW_DONE = "종료"
+_FLOWS = (FLOW_FREE, FLOW_OFFERED, FLOW_DEEP, FLOW_DONE)
+
+FLOW_OFFER_MIN_USER_COUNT = int(os.getenv("FLOW_OFFER_MIN_USER_COUNT", "4"))
+FLOW_DEEP_MAX_TURNS = int(os.getenv("FLOW_DEEP_MAX_TURNS", "9"))
+# 자유 대화 마무리 상한(사용자 말 수). 상한엔 짧은 답일 때만 마무리를 묻고, 상한+8엔 노아가 먼저 끝낸다.
+FLOW_MAX_TURNS = int(os.getenv("FLOW_MAX_TURNS", "14"))
+FORCE_END_EXTRA_TURNS = 8
+
+# 같이 정리하는 동안 채울 항목. 몸 반응은 판단기가 고를 때만 묻는다(마무리 판정엔 안 쓴다).
+ORDER_DEEP: tuple[str, ...] = ("상황", "감정", "신체반응", "생각", "기준", "대처행동")
+ORDER_AUTO: tuple[str, ...] = ("상황", "감정", "생각", "기준", "대처행동")
+REQUIRED_ITEMS = ORDER_AUTO
+
+_WRAP_STEPS = tuple(WRAP_GOAL)
+ENDING_STEPS = ("끝인사", "먼저끝내기")
+# 판단기 risk 턴의 단계 이름(WS는 이 턴에 고르기 질문·감정 말 고쳐 쓰기를 하지 않는다).
+STAGE_SAFETY = "안전"
+
+# 노아가 같은 어미를 반복하지 않도록, 직전 답에 쓰인 어미를 알려 준다.
+# 뒤에 한글 음절이 이어지지 않으면 어미로 본다(좋겠다는·같아요는 아님, 구나🌙·겠다ㅋㅋ는 어미).
+# 친구나·누구나의 '구나'는 어미가 아니다.
+_ENDINGS = tuple(
+    (k, re.compile(before + re.escape(k) + r"(?![가-힣])"))
+    for k, before in (("겠다", ""), ("겠네", ""), ("것 같아", ""), ("구나", r"(?<![친누])"))
+)
+
+
+def endings_in(text: str) -> list[str]:
+    """노아 답에 쓰인 반복 주의 어미(_ENDINGS 순서). 메모의 '이번엔 ~ 쓰지 않기'와 답 검사가 함께 쓴다."""
+    return [k for k, rx in _ENDINGS if rx.search(text or "")]
+_WISH_RE = re.compile(r"(좋겠다|좋겠어|바랐|바랬|바래|원했|해줬으면|해주길|있어줬음|있어주길)")
+_VAGUE_RE = re.compile(r"(그냥|몰라|모르겠|이것저것|글쎄|별로|딱히|^음|^응$|^어$)")
+_GREETING_RE = re.compile(r"^(안녕|하이|ㅎㅇ|hi|hello|반가|왔어|나 왔)", re.IGNORECASE)
+# 판단기가 노아 대사를 써 오면(물음표, 느낌표, 감탄사로 시작) 그 칸은 버린다.
+_LINE_RE = re.compile(r"[?!？！]|^(?:아|오|헐|와|앗|어|음|우와|에이)[,!~ .]")
+
+_INT_DEFAULTS: dict[str, int] = {
+    "offers": 0,
+    "deep_at": -1,
+    "wrap_idx": 0,
+    "insight_used": 0,
+    "insight_at": -9,
+    "deeper_used": 0,
+    "deeper_at": -9,
+    "signals": 0,
+    "q_streak": 0,
+    "vague": 0,
+    "last_open_at": -9,
+    "wrap_hold": 0,
+    "end_refusals": 0,
+    "wrap_block_until": 0,
+}
+
+
+# ── 저장되는 상태(JSON) ─────────────────────────────────────────────
+
+
+def default_flow_state() -> dict[str, Any]:
+    return {
+        "flow": FLOW_FREE,
+        "covered": [],
+        "asked": [],
+        "declined": False,
+        "wrap": None,
+        **_INT_DEFAULTS,
+    }
+
+
+def _items(existing: Iterable[str], new: Iterable[str] = ()) -> list[str]:
+    merged = set(existing) | set(new)
+    return [c for c in CARD_ITEMS if c in merged]
+
+
+def normalize_flow_state(raw: Any) -> dict[str, Any]:
+    """DB에서 읽은 값을 검증해 완전한 상태로 만든다. 깨진 값/빠진 키는 기본값으로."""
+    state = default_flow_state()
+    if not isinstance(raw, dict):
+        return state
+    if raw.get("flow") in _FLOWS:
+        state["flow"] = raw["flow"]
+    for key in ("covered", "asked"):
+        val = raw.get(key)
+        if isinstance(val, list):
+            state[key] = [c for c in CARD_ITEMS if c in val]
+    for key in _INT_DEFAULTS:
+        val = raw.get(key)
+        if isinstance(val, int) and not isinstance(val, bool):
+            state[key] = val
+    state["declined"] = raw.get("declined") is True
+    wrap = raw.get("wrap")
+    if isinstance(wrap, list) and wrap and all(w in _WRAP_STEPS for w in wrap):
+        state["wrap"] = list(wrap)
+        state["wrap_idx"] = max(0, min(state["wrap_idx"], len(wrap) - 1))
+    else:
+        state["wrap"] = None
+        state["wrap_idx"] = 0
+    return state
+
+
+def in_guided_flow(state: dict[str, Any]) -> bool:
+    """정리를 제안했거나 정리/마무리 중이면 True(액티비티 제안 등 다른 개입을 막는 데 쓴다)."""
+    return state.get("flow") in (FLOW_OFFERED, FLOW_DEEP)
+
+
+def _next_wrap_step(state: dict[str, Any]) -> str:
+    wrap = state.get("wrap")
+    if not wrap:
+        return ""
+    return wrap[max(0, min(int(state.get("wrap_idx") or 0), len(wrap) - 1))]
+
+
+def remaining_items(state: dict[str, Any]) -> list[str]:
+    """판단기에 넘길 [남은 항목]. 제안함/정리 중(마무리 전)에는 아직 안 나온 항목,
+    마무리에서 바람 차례가 오면 바람."""
+    if not state.get("wrap") and state.get("flow") in (FLOW_OFFERED, FLOW_DEEP):
+        done = set(state.get("covered") or []) | set(state.get("asked") or [])
+        return [i for i in ORDER_DEEP if i not in done]
+    return ["바람"] if _next_wrap_step(state) == "바람" else []
+
+
+def _wrap_memo(parts: list[str]) -> str:
+    return f"[진행 메모: {' / '.join(parts)}]" if parts else ""
+
+
+def _join(*parts: str) -> str:
+    return " / ".join(p for p in parts if p)
+
+
+@dataclass(frozen=True)
+class FlowDecision:
+    memo: str                      # [진행 메모: ...] 한 줄(전할 게 없으면 빈 문자열)
+    state: dict[str, Any]          # 이번 턴 뒤의 상태(성공적으로 저장되면 다음 턴에 쓴다)
+    # 마무리 지시가 있는 턴: 이른 턴의 [[CONFIRM_CLOSE]]도 의도된 종료로 본다.
+    close_ordered: bool = False
+    # 끝인사/먼저끝내기 턴: 노아가 토큰을 빠뜨려도 답을 보낸 뒤 서버가 대화를 종료한다.
+    force_close: bool = False
+    stage: str = ""                # 로그용(대화/핵심 짚기/마무리/끝인사 …)
+    note: str = ""                 # 흐름이 바뀐 사유(로그용)
+    dropped: tuple[str, ...] = ()  # 노아 대사처럼 보여 버린 판단기 칸
+    avoid_endings: tuple[str, ...] = ()  # 메모로 이번 답에 쓰지 말라고 한 어미(답 검사용)
+
+
+# ── 한 턴 결정 ──────────────────────────────────────────────────────
+
+
+@dataclass
+class _Flow:
+    """저장 상태를 한 턴 동안 다루기 쉽게 푼 작업용 객체(집합 필드, 속성 접근)."""
+
+    flow: str
+    covered: set[str]
+    asked: set[str]
+    declined: bool
+    wrap: Optional[list[str]]
+    offers: int
+    deep_at: int
+    wrap_idx: int
+    insight_used: int
+    insight_at: int
+    deeper_used: int
+    deeper_at: int
+    signals: int
+    q_streak: int
+    vague: int
+    last_open_at: int
+    wrap_hold: int
+    end_refusals: int
+    wrap_block_until: int
+    dropped: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_state(cls, state: dict[str, Any]) -> "_Flow":
+        st = normalize_flow_state(state)
+        return cls(
+            flow=st["flow"],
+            covered=set(st["covered"]),
+            asked=set(st["asked"]),
+            declined=st["declined"],
+            wrap=list(st["wrap"]) if st["wrap"] else None,
+            **{k: st[k] for k in _INT_DEFAULTS},
+        )
+
+    def to_state(self) -> dict[str, Any]:
+        return normalize_flow_state(
+            {
+                "flow": self.flow,
+                "covered": list(self.covered),
+                "asked": list(self.asked),
+                "declined": self.declined,
+                "wrap": self.wrap,
+                **{k: getattr(self, k) for k in _INT_DEFAULTS},
+            }
+        )
+
+    def next_wrap_step(self) -> str:
+        return _next_wrap_step({"wrap": self.wrap, "wrap_idx": self.wrap_idx})
+
+    def start_wrap(self, uc: int, *, deep: bool, forced: bool = False) -> None:
+        if not deep and (forced or self.end_refusals >= 1):
+            self.wrap = list(WRAP_END_FIRST)
+        elif deep:
+            self.wrap = [
+                w
+                for w in WRAP_ORDER
+                if not (w == "바람" and ("바람" in self.covered or "바람" in self.asked))
+                and not (w == "핵심" and uc - self.insight_at <= 3)
+            ]
+        else:
+            self.wrap = list(WRAP_LIGHT)
+        self.wrap_idx = 0
+
+
+def decide_flow(
+    state: Any,
+    judge: Optional[JudgeResult],
+    user_count: int,
+    *,
+    user_text: str = "",
+    last_noah_text: str = "",
+) -> FlowDecision:
+    """상태 + 판단 결과 → (진행 메모, 새 상태). 순수 함수(DB·LLM 없음).
+
+    - user_count: 이번 말을 포함한 사용자 발화 수.
+    - 판단 실패(None): 빈 판단으로 진행한다. 첫 말 메모, 길이 상한 같은 서버 규칙은 판단기 없이도
+      돌고, 마무리 동의 여부를 모르는 '끝인사' 직전에는 세션을 끝내지 않고 보류한다.
+    - risk: 흐름을 멈추는 안전 메모만 붙인다. 나온 항목·바람·정리 제안 신호를 쌓고 단계는 그대로 둔다(데모와 같다).
+    """
+    st0 = normalize_flow_state(state)
+    failed = judge is None
+    J = judge or JudgeResult()
+    S = _Flow.from_state(st0)
+    text = (user_text or "").strip()
+    uc = user_count
+    # 이번 턴 시작 시점의 상태로 정해지는 값(판단기에 보낸 [남은 항목]과 같은 기준)
+    ask_wish = S.next_wrap_step() == "바람"
+
+    if failed and S.wrap and S.next_wrap_step() == "끝인사":
+        return _finish(S, HOLD_CLOSE, "끝인사 보류", text, last_noah_text, J, uc, "판단기 실패로 마무리 보류")
+
+    S.covered |= set(J.covered)
+    if _WISH_RE.search(text):
+        S.covered.add("바람")
+    if J.offer:
+        S.signals += 1
+    if J.risk:
+        # 정리 제안에 답할 차례였다면 제안은 거둔다(다음 말을 수락으로 읽지 않게). 다시 제안하지는 않는다.
+        if S.flow == FLOW_OFFERED:
+            S.flow = FLOW_FREE
+        return FlowDecision(
+            _wrap_memo([f"이번에 할 것: {SAFETY}", "이모지 없음"]), S.to_state(), stage=STAGE_SAFETY
+        )
+
+    read = J.read.strip()
+    thread = J.thread.strip()
+    if thread and _LINE_RE.search(thread):
+        S.dropped.append("이어갈 거리")
+        thread = ""
+    deeper = J.deeper.strip()
+    if deeper and _LINE_RE.search(deeper):
+        S.dropped.append("더 들어가 볼 것")
+        deeper = ""
+    insight = J.insight.strip()
+
+    # 짚기: 대화 중 한 번, 5번째 말부터, 직전 깊이/짚기와 한 턴 이상 띄워서.
+    use_insight = bool(insight) and S.insight_used < 1 and uc >= 5 and uc - S.deeper_at >= 2
+    # 깊이 들어가기: 대화당 2번, 연달아는 안 됨, 첫 두 턴은 제외.
+    use_deeper = (
+        not use_insight
+        and bool(deeper)
+        and S.deeper_used < 2
+        and uc - S.deeper_at >= 2
+        and uc >= 3
+    )
+
+    # 짧고 흐린 답이 이어지거나 질문이 연달아 세 번이면 캐묻기를 멈추고 문을 열어 둔다.
+    vague_now = len(text) <= 12 and bool(_VAGUE_RE.search(text))
+    S.vague = S.vague + 1 if (vague_now and uc >= 2) else 0
+    short_now = len(text) < 15
+    need_open = (
+        uc >= 3
+        and not J.offer
+        and S.last_open_at != uc - 1
+        and (S.vague >= 2 or (short_now and (J.open or S.q_streak >= 3)))
+    )
+
+    memo, step, note = "", "대화", ""
+
+    cancelled = False
+    # "마무리할까?"에 더 얘기하겠다고 했을 때만 대화로 돌아간다(끝인사 직전에서만 확인).
+    if S.wrap and S.wrap_idx > 0 and S.next_wrap_step() == "끝인사" and J.end_ok == "아니오":
+        cancelled = True
+        S.end_refusals += 1
+        S.wrap = None
+        S.wrap_idx = 0
+        S.flow = FLOW_FREE
+        S.wrap_block_until = uc + 3
+        S.declined = True
+
+    just_switched = False
+    if not S.wrap:
+        if S.flow == FLOW_OFFERED:
+            # 싫다고 하지 않았으면 정리로 들어간다(하던 얘기를 이어 가도 수락으로 본다). 판단기가
+            # 실패해 답을 모를 때만 자유 대화로 돌아가고, 싫다고 하면 다시 제안하지 않는다.
+            if J.want_deep or (not failed and J.accept != "아니오"):
+                S.flow, S.deep_at, just_switched = FLOW_DEEP, uc, True
+                note = "정리 시작"
+            elif J.accept == "아니오":
+                S.flow, S.declined = FLOW_FREE, True
+                note = "제안 넘김"
+            else:
+                S.flow = FLOW_FREE
+                note = "제안 답 없음"
+        elif S.flow == FLOW_FREE and J.want_deep:
+            S.flow, S.deep_at, just_switched = FLOW_DEEP, uc, True
+            note = "사용자가 먼저 정리 원함"
+
+    # 마무리 밖에서 노아가 마무리를 물었고 사용자가 동의 → 종료 메모(노아가 토큰을 붙여야 끝난다).
+    if not S.wrap and J.wants_close:
+        return FlowDecision(
+            "[진행 메모: 대화 종료]", S.to_state(), close_ordered=True, stage="종료 동의", note=note
+        )
+
+    if not S.wrap and S.flow == FLOW_FREE:
+        memo, step = _free_turn(
+            S, J, text, uc, thread, deeper, insight, use_insight, use_deeper, need_open, cancelled, note
+        )
+        if cancelled:
+            memo = _join(f"이번에 할 것: {CANCEL_CLOSE}", memo)
+            step = "마무리 취소"
+
+    if not S.wrap and S.flow == FLOW_DEEP and step == "대화":
+        memo, step = _deep_turn(S, J, uc, thread, deeper, insight, use_insight, use_deeper, just_switched)
+
+    # 정리 중 짚기·바람 뒤에 사용자가 새 얘기를 길게 꺼내면, 다음 순서로 넘어가기 전에
+    # 한 번 받아서 이어 간다(정리 전체에서 2번까지).
+    prev = S.wrap[S.wrap_idx - 1] if S.wrap and S.wrap_idx > 0 else ""
+    if (
+        S.wrap
+        and S.flow == FLOW_DEEP
+        and prev in ("핵심", "바람")
+        and len(text) >= 25
+        and S.wrap_hold < 2
+        and thread
+    ):
+        memo, step = _thread_memo(thread), "정리 중 이어가기"
+        S.wrap_hold += 1
+    elif S.wrap:
+        w = S.next_wrap_step()
+        step = w
+        goal = WRAP_CLOSE_LIGHT if (w == "마무리" and S.flow != FLOW_DEEP) else WRAP_GOAL[w]
+        memo = f"이번에 할 것: {goal}"
+        if w == "핵심" and insight:
+            memo += f" / 짚어 줄 것: {insight}"
+        if w == "바람" and ask_wish and J.ask.strip():
+            memo += f" / 이렇게 물어보기: {J.ask.strip()}"
+        if w == "바람":
+            S.asked.add("바람")
+        S.wrap_idx += 1
+
+    return _finish(S, memo, step, text, last_noah_text, J, uc, note, read=read)
+
+
+def _free_turn(S, J, text, uc, thread, deeper, insight, use_insight, use_deeper, need_open, cancelled, note):
+    max_t = max(1, FLOW_MAX_TURNS)
+    memo, step = "", "대화"
+
+    if (
+        not cancelled
+        and J.offer
+        and not S.declined
+        and S.offers < 1
+        and uc >= FLOW_OFFER_MIN_USER_COUNT
+    ):
+        memo, step = f"이번에 할 것: {OFFER}", "정리 제안"
+        S.flow = FLOW_OFFERED
+        S.offers += 1
+    elif J.wrap and uc >= 3 and uc >= S.wrap_block_until:
+        S.start_wrap(uc, deep=False)
+    # 상한은 두 단계. 상한(기본 14)엔 사용자가 짧게 답할 때만 마무리를 묻고,
+    # 상한+8에서만 노아가 먼저 끝낸다.
+    elif uc >= max(max_t + FORCE_END_EXTRA_TURNS, S.wrap_block_until):
+        S.start_wrap(uc, deep=False, forced=True)
+    elif uc >= max(max_t, S.wrap_block_until) and len(text) < 15 and not J.offer:
+        S.start_wrap(uc, deep=False)
+    elif note == "제안 넘김":
+        memo, step = f"이번에 할 것: {DECLINED}", "제안 넘김 후"
+        S.q_streak = 0
+    elif uc == 1:
+        memo = f"이번에 할 것: {FIRST_HI if (_GREETING_RE.search(text) and len(text) <= 12) else FIRST_MOOD}"
+        step = "첫 말"
+    elif need_open and not cancelled:
+        memo, step = f"이번에 할 것: {OPEN}", "문 열기"
+        S.q_streak = 0
+        S.vague = 0
+        S.last_open_at = uc
+    elif use_insight and S.signals >= 1 and not cancelled:
+        memo, step = f"짚어 줄 것: {insight}", "핵심 짚기"
+        S.insight_used += 1
+        S.insight_at = uc
+        S.deeper_at = uc
+        S.q_streak = 0
+    elif use_deeper and not cancelled:
+        memo, step = f"더 들어가 볼 것: {deeper}", "깊이"
+        S.deeper_used += 1
+        S.deeper_at = uc
+        S.q_streak += 1
+    else:
+        memo = _thread_memo(thread) if thread else ""
+        S.q_streak = S.q_streak + 1 if thread else 0
+    return memo, step
+
+
+def _deep_turn(S, J, uc, thread, deeper, insight, use_insight, use_deeper, just_switched):
+    """정리 중 우선순위: 짚기(한 번) → 물어볼 것 → 더 들어가 볼 것 → 이어갈 거리."""
+    remaining = [i for i in ORDER_DEEP if i not in S.covered and i not in S.asked]
+    has_next = any(i not in S.covered and i not in S.asked for i in ORDER_AUTO)
+    ask = J.ask.strip()
+    ask_ok = bool(ask) and J.ask_item in remaining
+    timed_out = S.deep_at >= 0 and uc - S.deep_at > FLOW_DEEP_MAX_TURNS
+
+    if not has_next or timed_out:
+        S.start_wrap(uc, deep=True)
+        return "", "대화"
+    if not just_switched and use_insight:
+        S.insight_used += 1
+        S.insight_at = uc
+        S.deeper_at = uc
+        return f"짚어 줄 것: {insight}", "핵심 짚기"
+    if ask_ok:
+        S.asked.add(J.ask_item)
+        return f"물어볼 것: {ask} ({ASK_HINT})", f"단계: {J.ask_item}"
+    if not just_switched and use_deeper:
+        S.deeper_used += 1
+        S.deeper_at = uc
+        return f"더 들어가 볼 것: {deeper}", "깊이"
+    if thread:
+        return _thread_memo(thread), "이어가기"
+    return "", "이어가기"
+
+
+def _thread_memo(thread: str) -> str:
+    return f"이어갈 거리: {thread} ({THREAD_NO_GUESS})"
+
+
+def _finish(S, memo, step, text, last_noah_text, J, uc, note, *, read: str = "") -> FlowDecision:
+    # 잘못 읽힐 수 있는 말이면 판단기가 읽은 뜻을 맨 앞에(끝인사 제외).
+    if read and step not in ENDING_STEPS:
+        memo = _join(f"읽기: {read}", memo)
+    ending = step in ENDING_STEPS
+    avoid = endings_in(last_noah_text) if uc > 1 else []
+    if avoid:
+        memo = _join(memo, f"이번엔 {', '.join(f'~{k}' for k in avoid)} 쓰지 않기")
+    emoji_ok = uc <= 2 or step in ("마무리", "끝인사", "먼저끝내기")
+    memo = _join(memo, "이모지 하나" if emoji_ok else "이모지 없음")
+    if ending:
+        memo = _join(memo, "대화 종료")
+        S.flow = FLOW_DONE
+        S.wrap, S.wrap_idx = None, 0
+    return FlowDecision(
+        memo=_wrap_memo([memo]) if memo else "",
+        state=S.to_state(),
+        close_ordered=ending,
+        force_close=ending,
+        stage=f"마무리:{step}" if step in _WRAP_STEPS else step,
+        note=note,
+        dropped=tuple(S.dropped),
+        avoid_endings=tuple(avoid),
+    )

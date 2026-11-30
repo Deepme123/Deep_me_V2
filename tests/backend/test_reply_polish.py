@@ -1,0 +1,86 @@
+import pytest
+
+from app.backend.services.reply_polish import (
+    REWRITE_CHOICE,
+    REWRITE_CORRECTING,
+    RewriteRule,
+    rewrite_instruction,
+    rewrite_rules,
+    tidy_reply,
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "max_emoji", "user_text", "expected"),
+    [
+        ("좋다 🌊 진짜", 0, "", "좋다 진짜"),
+        ("와 🌊 대박 🐋☘️", 1, "", "와 🌊 대박"),
+        ("반가워 😀 🌿 오늘", 1, "", "반가워 🌿 오늘"),  # 목록 밖 이모지는 개수와 상관없이 뺀다
+        ("⏰ 늦었다 ▶️ 가자 ‼️", 1, "", "늦었다 가자"),  # BMP 그림 문자도 이모지로 본다
+        ("집 → 회사", 0, "", "집 → 회사"),  # 일반 화살표는 글자로 남긴다
+        ("오늘 좀 그랬구나, 언제부터 그랬어?", 0, "", "오늘 좀 그랬구나 언제부터 그랬어?"),
+        ("1,000원이나 들었어", 0, "", "1,000원이나 들었어"),  # 숫자 속 쉼표는 그대로
+        ("많이 힘들었겠다 ㅠㅠ 그치", 0, "", "많이 힘들었겠다 그치"),
+        ("ㅋㅋ 그거 웃기다", 0, "진짜 황당했어", "그거 웃기다"),
+        ("ㅋㅋ 그거 웃기다", 0, "ㅋㅋ 진짜 황당했어", "ㅋㅋ 그거 웃기다"),  # 사용자가 웃었으면 둔다
+        ("첫 문장이야.\n\n  둘째 문장 ?", 0, "", "첫 문장이야. 둘째 문장?"),
+        ("그랬구나. 언제부터 그랬어?", 0, "", "그랬구나. 언제부터 그랬어?"),
+    ],
+)
+def test_tidy_reply(text, max_emoji, user_text, expected):
+    assert tidy_reply(text, max_emoji=max_emoji, user_text=user_text) == expected
+
+
+@pytest.mark.parametrize(
+    ("reply", "user_texts", "safety", "expected"),
+    [
+        ("그랬구나. 언제부터 그랬어?", ["회사에서 혼났어"], False, []),
+        ("네가 약해서가 아니라 지쳐서 그런 거야.", ["나 너무 약한가 봐"], False, [REWRITE_CORRECTING]),
+        ("잠잠한 편이야, 아니면 바깥이 시끄러웠어?", ["반가워"], False, [REWRITE_CHOICE]),
+        ("그게 꽤 서운했겠다.", ["언니가 나를 등졌어"], False, ["서운"]),
+        ("그게 꽤 서운했겠다.", ["좀 서운했어"], False, []),  # 사용자가 쓴 말이면 괜찮다
+        ("불안하면 아니면 지금 109에 전화해 볼래?", ["사라지고 싶어"], True, []),  # 안전 턴은 검사하지 않음
+        ("약해서가 아니라 그만큼 버틴 거야.", ["사라지고 싶어"], True, [REWRITE_CORRECTING]),
+    ],
+)
+def test_rewrite_rules(reply, user_texts, safety, expected):
+    rules = rewrite_rules(reply, user_texts, safety=safety)
+    assert len(rules) == len(expected)
+    for rule, want in zip(rules, expected):
+        assert want in rule.text
+
+
+@pytest.mark.parametrize(
+    ("reply", "avoid", "expected_kinds"),
+    [
+        ("그렇구나. 버거울 수 있겠다.", ("겠다",), ["ending"]),  # 메모가 막은 어미를 썼다
+        ("그렇구나. 버거울 수 있겠다.", ("구나",), ["ending"]),
+        ("그렇구나. 버거울 수 있겠다.", (), []),  # 막은 어미가 없으면 검사하지 않는다
+        ("버거울 수 있겠어. 어떤 점이 버거워?", ("겠다",), []),  # 다른 어미는 괜찮다
+        ("좋겠다는 마음이 드는구나.", ("겠다",), []),  # 말 중간의 '겠다'는 어미가 아니다
+        ("그랬구나🌙", ("구나",), ["ending"]),  # 남겨 둔 이모지가 붙어 있어도 어미다
+        ("힘들었겠다🍃 오늘은?", ("겠다",), ["ending"]),
+        ("그랬구나ㅋㅋ 재밌네", ("구나",), ["ending"]),
+        ("그런 것 같아요.", ("것 같아",), []),
+        ("친구나 가족한테 말해 봤어? 누구나 그럴 수 있어.", ("구나",), []),
+    ],
+)
+def test_rewrite_rules_flags_endings_the_memo_banned(reply, avoid, expected_kinds):
+    rules = rewrite_rules(reply, [], avoid_endings=avoid)
+    assert [r.kind for r in rules] == expected_kinds
+
+
+def test_ending_rule_names_only_the_banned_endings_used():
+    (rule,) = rewrite_rules("힘들었겠다. 그랬구나.", [], avoid_endings=("구나", "것 같아"))
+    assert "~구나" in rule.text and "~겠다" not in rule.text and "~것 같아" not in rule.text
+
+
+def test_rewrite_instruction_keeps_tone_and_lists_rules():
+    text = rewrite_instruction([RewriteRule("choice", REWRITE_CHOICE)])
+    assert REWRITE_CHOICE in text and "말투, 이모지는 그대로" in text and "다시 쓴 답에도" not in text
+
+
+def test_rewrite_instruction_carries_banned_endings_for_any_rule():
+    # 다른 이유로 고쳐 쓸 때도 고친 답에 금지 어미가 새로 들어가지 않게 알린다.
+    text = rewrite_instruction([RewriteRule("choice", REWRITE_CHOICE)], avoid_endings=("겠다", "구나"))
+    assert "다시 쓴 답에도 ~겠다, ~구나로 끝나는 말은 쓰지 않는다" in text

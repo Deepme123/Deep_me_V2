@@ -240,8 +240,8 @@ WebSocket 연결 주소: `ws://localhost:8000/ws/emotion`
 ```json
 { "type": "task_recommend", "max_items": 5 }
 ```
-대화 중 액티비티 턴이 감지되면 서버가 이미 자동으로 태스크 추천을 실행하므로,
-이 메시지는 재요청/수동 트리거용입니다.
+판단기 흐름을 끈 서버(`JUDGE_ENABLED=false`)에서는 대화 중 액티비티 턴이 감지되면 서버가 이미 자동으로
+태스크 추천을 실행하므로, 이 메시지는 재요청/수동 트리거용입니다. 흐름이 켜져 있으면(기본) 자동 추천은 없습니다.
 
 #### `ping` — 하트비트
 
@@ -268,14 +268,18 @@ WebSocket 연결 주소: `ws://localhost:8000/ws/emotion`
 
 ```json
 { "type": "message_start" }
-{ "type": "message_delta", "delta": "안녕하세요," }
-{ "type": "message_delta", "delta": " 오늘은 어땠어요..." }
-{ "type": "message", "message": "안녕하세요, 오늘은 어땠어요..." }
+{ "type": "message_delta", "delta": "안녕하세요 오늘은 어땠어요..." }
+{ "type": "message", "message": "안녕하세요 오늘은 어땠어요..." }
 { "type": "message_end" }
 ```
 
-`message_delta`는 60자 단위로 배치되어 전송됩니다. `[[CONFIRM_CLOSE]]` 마커는
-스트림에서 제거된 뒤 전송되며, 클라이언트에는 노출되지 않습니다.
+> 사용자 메시지에 대한 응답에서는 `message_start`가 판단기 호출 **전에** 먼저 옵니다.
+> 판단기가 느리면(최대 `JUDGE_TIMEOUT_SEC`) `message_start`와 첫 `message_delta` 사이가 길어질 수 있으니
+> 클라이언트는 `message_start` 시점에 입력 중 표시를 띄우는 것을 권장합니다.
+
+사용자 메시지에 대한 응답은 서버가 노아 답을 끝까지 받아 다듬은 뒤(고쳐 쓰기, 쉼표·이모지 정리)
+`message_delta` 하나로 보냅니다. 그래서 고쳐 쓰는 턴은 `message_start` 뒤 첫 delta까지 그 호출 시간만큼
+더 걸립니다. `[[CONFIRM_CLOSE]]` 마커는 제거된 뒤 전송되며, 클라이언트에는 노출되지 않습니다.
 
 #### `close_ok`
 
@@ -314,11 +318,24 @@ WebSocket 연결 주소: `ws://localhost:8000/ws/emotion`
 
 #### `task_recommend_ok`
 
-대화 중 액티비티 턴 직후 자동으로, 또는 `task_recommend` 요청에 대한 응답으로
+판단기 흐름을 끈 서버에서 액티비티 턴 직후 자동으로, 또는 `task_recommend` 요청에 대한 응답으로
 전송됩니다.
 
 ```json
 { "type": "task_recommend_ok", "items": [ { "title": "...", "description": "..." } ] }
+```
+
+#### `flow_debug` (테스트 런타임 전용)
+
+테스트 서버·로컬(`runtime_env.is_test_runtime`)에서만, 판단기 흐름이 켜져 있을 때 사용자 메시지마다
+`message_start` 뒤·노아 답 앞에 한 번 보냅니다(판단 프롬프트가 비었거나 흐름 계산이 실패한 턴은 보내지 않음). 값이 없는 칸(`wrap_idx` 등)은 빠집니다. 이번 턴의 단계(`stage`, 로그의 `WS flow | stage=`와 같은 값)와
+흐름 상태, 판단 결과, 진행 메모입니다. 운영 서버는 보내지 않고, 앱은 모르는 타입이라 무시합니다.
+
+```json
+{ "type": "flow_debug", "user_count": 8, "stage": "마무리:바람", "flow": "단계", "note": "",
+  "covered": ["상황", "감정"], "asked": ["기준"], "wrap": ["핵심", "바람", "해주고픈말", "마무리", "끝인사"],
+  "wrap_idx": 1, "judge_ok": true, "judge_ms": 4200, "judge": { "covered": ["감정"] },
+  "memo": "[진행 메모: ...]" }
 ```
 
 #### `cancel_close_ok`, `pong`, `error`, `limit`
