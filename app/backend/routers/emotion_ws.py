@@ -36,8 +36,15 @@ from app.backend.services.judge_service import (
     remaining_items,
     run_judge,
 )
-from app.backend.services.reply_polish import ReplyPolisher
-from app.backend.services.llm_service import get_backend_llm_info, stream_noa_response
+from app.backend.services.convo_flow import STAGE_SAFETY
+from app.backend.core.runtime_env import is_test_runtime
+from app.backend.services.convo_flow import endings_in
+from app.backend.services.reply_polish import rewrite_instruction, rewrite_rules, tidy_reply
+from app.backend.services.llm_service import (
+    get_backend_llm_info,
+    rewrite_noa_reply,
+    stream_noa_response,
+)
 from app.backend.services.ws_protocol import (
     MSG_CANCEL_CLOSE,
     MSG_CLOSE,
@@ -106,6 +113,34 @@ __all__ = ["ws_router", "router"]
 # ──────────────────────────────────────────────────────────────────────────────
 # 설정/상수
 
+
+def judge_fields(result) -> dict:
+    """판단 결과 중 값이 있는 칸만(로그·테스트용 이벤트 공용)."""
+    if result is None:
+        return {}
+    return {k: v for k, v in dataclasses.asdict(result).items() if v not in ("", False, (), [])}
+
+
+def flow_debug_payload(result, decision: FlowDecision, *, user_count: int, elapsed_ms: int) -> dict:
+    """테스트 런타임 전용 flow_debug 이벤트 본문: 이번 턴의 단계·흐름 상태·판단 결과·진행 메모."""
+    state = decision.state or {}
+    wrap = state.get("wrap") or []
+    return {
+        "type": "flow_debug",
+        "user_count": user_count,
+        "stage": decision.stage,
+        "flow": state.get("flow"),
+        "note": decision.note,
+        "covered": list(state.get("covered") or []),
+        "asked": list(state.get("asked") or []),
+        "wrap": list(wrap),
+        "wrap_idx": int(state.get("wrap_idx") or 0) if wrap else None,
+        "judge_ok": result is not None,
+        "judge_ms": elapsed_ms,
+        "judge": judge_fields(result),
+        "memo": decision.memo,
+    }
+
 class WSConfig:
     SESSION_MAX_TURNS: int = int(os.getenv("SESSION_MAX_TURNS", "20"))
     WS_IDLE_TIMEOUT: float = float(os.getenv("WS_IDLE_TIMEOUT", "600"))
@@ -128,6 +163,8 @@ class WSConfig:
     # 매 턴 판단 결과(JSON)와 진행 메모 내용을 info 로그에 남긴다(검증·공유용). 사용자 말이 섞이므로
     # 끄면 단계·플래그·소요 시간만 남는다. 단계 요약 로그(WS flow)는 항상 남는다.
     FLOW_MEMO_LOG: bool = os.getenv("FLOW_MEMO_LOG", "true").strip().lower() in ("1", "true", "yes", "on")
+    # 노아 답 고쳐 쓰기 호출 타임아웃(초). 넘기면 고치지 않은 답을 보낸다.
+    REPLY_REWRITE_TIMEOUT: float = float(os.getenv("REPLY_REWRITE_TIMEOUT", "20"))
     # 세션 오픈 직후 서버가 먼저 인사 메시지를 보내기 전 대기하는 시간(초).
     # 곧바로 뜨는 느낌보다 자연스러운 텀을 주기 위함.
     GREETING_DELAY_MIN_SEC: float = float(os.getenv("GREETING_DELAY_MIN_SEC", "1.0"))
@@ -264,11 +301,7 @@ class _EmotionWSHandler:
         if not CFG.FLOW_MEMO_LOG:
             logger.info(base)
             return
-        raw = (
-            {k: v for k, v in dataclasses.asdict(result).items() if v not in ("", False, (), [])}
-            if result is not None
-            else {}
-        )
+        raw = judge_fields(result)
         logger.info(
             "%s | judge_json=%s | memo=%s",
             base,
@@ -335,6 +368,12 @@ class _EmotionWSHandler:
         self._log_flow_turn(
             elapsed_ms=elapsed_ms, result=result, decision=decision, user_count=user_count
         )
+        # 테스트 서버(로컬 포함)에서만 이번 턴의 단계를 클라이언트에 알린다(테스트 페이지 표시용).
+        # 앱은 모르는 타입을 무시한다.
+        if is_test_runtime():
+            await self.guard_send(
+                flow_debug_payload(result, decision, user_count=user_count, elapsed_ms=elapsed_ms)
+            )
         return decision
 
     # ── 사용자 메시지(MSG_MESSAGE) 처리 ────────────────────────────────
@@ -382,8 +421,9 @@ class _EmotionWSHandler:
             return False
 
         flow_state = await self._load_flow_state()
-        # 정리를 제안했거나 정리 중일 땐 액티비티(미션) 제안이 끼어들지 않게 한다.
-        if want_activity and in_guided_flow(flow_state):
+        # 판단기 흐름이 켜져 있으면 키워드 액티비티(미션) 제안을 끼우지 않는다(데모 1.2에 없는 개입).
+        # 흐름을 끈 구형 경로에서도 정리 중 상태가 남아 있으면 막는다.
+        if want_activity and (CFG.JUDGE_ENABLED or in_guided_flow(flow_state)):
             want_activity = False
 
         try:
@@ -399,24 +439,15 @@ class _EmotionWSHandler:
         close_ordered = False
         force_close = False
         decision = FlowDecision("", flow_state)
-        polisher = ReplyPolisher(max_emoji=0)
 
         assistant_chunks: list[str] = []
         close_filter = StreamingConfirmCloseFilter()
         end_by_token = False
-        _BATCH_CHARS = 60
 
-        async def _flush_batch(buf: str) -> None:
-            safe = polisher.feed(self.leak_guard.sanitize_out(buf, self.sys_fp))
-            if not safe:
-                return
-            assistant_chunks.append(safe)
-            logger.debug("WS delta | %s", mask_preview(safe))
-            await self.guard_send(EmotionMessageResponse(type="message_delta", delta=safe).model_dump())
-
-        async def _consume_stream():
+        async def _consume_stream() -> str:
+            """노아 답을 끝까지 모은다([[CONFIRM_CLOSE]]는 걸러 낸다). 보내기는 다듬은 뒤에 한다."""
             nonlocal end_by_token
-            batch_buf = ""
+            raw = ""
             async for piece in iter_chunks_async(
                 stream_noa_response(
                     system_prompt=system_prompt,
@@ -426,21 +457,69 @@ class _EmotionWSHandler:
                     max_tokens=1500,
                 )
             ):
-                emit_raw = close_filter.feed(piece)
-                if emit_raw:
-                    batch_buf += emit_raw
-                    if len(batch_buf) >= _BATCH_CHARS:
-                        await _flush_batch(batch_buf)
-                        batch_buf = ""
+                raw += close_filter.feed(piece)
                 if close_filter.end_detected:
                     break
-
-            tail = close_filter.flush()
-            if tail:
-                batch_buf += tail
-            if batch_buf:
-                await _flush_batch(batch_buf)
+            raw += close_filter.flush()
             end_by_token = close_filter.end_detected
+            return raw
+
+        async def _polish(raw: str) -> str:
+            """데모 1.2 ⑤: 고쳐 쓸 문장이 있으면 한 번 고쳐 쓰고, 규칙으로 정리한다.
+            고쳐 쓰기가 실패하거나 늦으면 초안을 그대로 정리해 보낸다. 고쳐 쓰기는 판단기 흐름이 켜졌을 때만
+            한다(꺼지면 사용자 말 이력이 노아용으로 잘려 '쓰지 않은 감정 말'을 잘못 판정한다)."""
+            max_emoji = 1 if "이모지 하나" in decision.memo else 0
+
+            def _clean(text: str) -> str:
+                # 검사는 실제로 나갈 글(정리한 글)에 한다.
+                return tidy_reply(
+                    self.leak_guard.sanitize_out(text, self.sys_fp), max_emoji=max_emoji, user_text=user_text
+                )
+
+            draft = _clean(raw)
+            rules = (
+                rewrite_rules(
+                    draft,
+                    [text for role, text in judge_convo if role == "user"],
+                    safety=decision.stage == STAGE_SAFETY,
+                    avoid_endings=decision.avoid_endings,
+                )
+                if CFG.JUDGE_ENABLED
+                else []
+            )
+            if rules:
+                try:
+                    fixed = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            rewrite_noa_reply,
+                            instruction=rewrite_instruction(rules, avoid_endings=decision.avoid_endings),
+                            draft=draft,
+                            timeout_sec=CFG.REPLY_REWRITE_TIMEOUT,
+                        ),
+                        timeout=CFG.REPLY_REWRITE_TIMEOUT + 2,
+                    )
+                    fixed = (fixed or "").replace(RESERVED_CONFIRM_CLOSE_TOKEN, "").strip()
+                    before = draft
+                    if fixed:
+                        draft = _clean(fixed)
+                    # 고쳐 쓴 뒤에도 금지 어미가 남았으면(LLM이 또 어김) 로그로만 남기고 그대로 보낸다.
+                    still = [k for k in endings_in(draft) if k in decision.avoid_endings]
+                    line = (
+                        f"WS reply rewrite | session_id={self.session_id} "
+                        f"rules={','.join(r.kind for r in rules)} applied={bool(fixed)} "
+                        f"ending_left={','.join(still) or '-'}"
+                    )
+                    if CFG.FLOW_MEMO_LOG:
+                        line += f" | draft={mask_preview(before, 600)} | fixed={mask_preview(draft, 600)}"
+                    logger.info(line)
+                except Exception as e:
+                    logger.warning(
+                        "WS reply rewrite skipped | session_id=%s error=%s: %s",
+                        self.session_id,
+                        type(e).__name__,
+                        safe_str(e),
+                    )
+            return draft
 
         stream_failed_reason: str | None = None
         # 판단기는 노아 응답 앞에서 길게는 수십 초 걸릴 수 있어, 클라이언트가 입력 중 표시를 띄울 수
@@ -457,9 +536,13 @@ class _EmotionWSHandler:
             close_ordered = decision.close_ordered
             force_close = decision.force_close
             convo = attach_memo(convo, decision.memo)
-            # 노아 답 다듬기: 메모가 이모지를 권하지 않은 턴엔 이모지를 빼고, 권한 턴엔 하나만 남긴다.
-            polisher = ReplyPolisher(max_emoji=1 if "이모지 하나" in decision.memo else 0)
-            await asyncio.wait_for(_consume_stream(), timeout=CFG.LLM_STREAM_TIMEOUT)
+            raw = await asyncio.wait_for(_consume_stream(), timeout=CFG.LLM_STREAM_TIMEOUT)
+            # 앱은 delta를 모아 message_end에서 보여 주므로, 다듬은 답을 delta 하나로 보낸다.
+            final = await _polish(raw)
+            if final:
+                assistant_chunks.append(final)
+                logger.debug("WS delta | %s", mask_preview(final))
+                await self.guard_send(EmotionMessageResponse(type="message_delta", delta=final).model_dump())
         except asyncio.TimeoutError:
             stream_failed_reason = "stream_timeout"
         except Exception as e:

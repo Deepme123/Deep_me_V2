@@ -183,10 +183,10 @@ def test_all_required_items_touched_starts_wrap_in_order_and_closes():
     assert last.state["flow"] == "종료"
 
 
-def test_deep_times_out_after_nine_turns():
+def test_deep_times_out_after_more_than_nine_turns():
     st = {**default_flow_state(), "flow": "단계", "deep_at": 5}
-    assert build_flow_memo(st, JudgeResult(), 13).stage == "이어가기"
-    assert build_flow_memo(st, JudgeResult(), 14).stage == "마무리:핵심"
+    assert build_flow_memo(st, JudgeResult(), 14).stage == "이어가기"
+    assert build_flow_memo(st, JudgeResult(), 15).stage == "마무리:핵심"
 
 
 def test_declining_wrap_before_goodbye_returns_to_free():
@@ -197,11 +197,12 @@ def test_declining_wrap_before_goodbye_returns_to_free():
     assert "대화 종료" not in d.memo and "아직 끝내지 않기" in d.memo
 
 
-def test_risk_keeps_state_and_no_memo():
+def test_risk_keeps_state_and_gives_only_the_safety_memo():
     st = {**default_flow_state(), "flow": "단계", "deep_at": 5}
     risk = JudgeResult(risk=True, ask_item="감정", ask="q", covered=("감정",))
     d = build_flow_memo(st, risk, 6)
-    assert d.memo == "" and d.state == normalize_flow_state(st)
+    assert d.stage == "안전" and "109" in d.memo and "물어볼 것" not in d.memo
+    assert d.state == normalize_flow_state(st | {"covered": ["감정"]})
 
 
 def test_judge_failure_still_runs_server_rules():
@@ -226,7 +227,8 @@ def test_flow_memo_context_only_when_requested():
 
 def test_flow_memo_context_skipped_on_risk_and_close():
     risk = JudgeResult(context="c", risk=True)
-    assert js.build_flow_memo(None, risk, 1, include_context=True).memo == ""
+    risk_memo = js.build_flow_memo(None, risk, 1, include_context=True).memo
+    assert "109" in risk_memo and js.CONTEXT_LABEL not in risk_memo
     end = JudgeResult(context="c", end_ok="예")
     assert js.build_flow_memo(None, end, 1, include_context=True).memo == "[진행 메모: 대화 종료]"
 

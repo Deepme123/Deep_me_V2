@@ -108,3 +108,24 @@ def generate_noa_response(
     )
     logger.debug("LLM text request prepared | messages=%s model=%s", len(messages), model)
     return provider.generate_text(messages=messages, options=options)
+
+
+def rewrite_noa_reply(
+    *,
+    instruction: str,
+    draft: str,
+    max_tokens: Optional[int] = 1500,
+    timeout_sec: Optional[float] = None,
+) -> str:
+    """노아 답 초안을 지시대로 다시 쓴다(데모 1.2 ⑤ 고쳐 쓰기). 노아와 같은 모델을 쓴다."""
+    provider = get_backend_provider()
+    messages = [
+        LLMMessage(role="system", content=instruction),
+        LLMMessage(role="user", content=draft),
+    ]
+    options = LLMRequestOptions(
+        temperature=0.0,
+        max_tokens=max_tokens,
+        timeout_sec=timeout_sec,
+    )
+    return provider.generate_text(messages=messages, options=options)

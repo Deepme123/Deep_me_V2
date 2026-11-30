@@ -76,6 +76,12 @@ def test_recently_used_endings_are_called_out_after_first_turn():
     r.say("안녕", JudgeResult())
     d = r.say(LONG, JudgeResult(), noah="그랬겠다. 힘들었겠네!")
     assert "이번엔 ~겠다, ~겠네 쓰지 않기" in d.memo
+    assert d.avoid_endings == ("겠다", "겠네")
+
+
+def test_first_turn_bans_no_endings():
+    d = Run().say("안녕", JudgeResult(), noah="그랬겠다.")
+    assert d.avoid_endings == () and "쓰지 않기" not in d.memo
 
 
 # ── 짚기: 대화 중 한 번 ────────────────────────────────────────────
@@ -113,6 +119,7 @@ def test_deeper_twice_at_most_spaced_and_thread_is_separate():
     assert steps[4] == "깊이"
     assert steps.count("깊이") == 2
     assert all("이어갈 거리: 요즘 어떤지" in d.memo for d in ds[5:])
+    assert all(f"이어갈 거리: 요즘 어떤지 ({cf.THREAD_NO_GUESS})" in d.memo for d in ds[5:])
 
 
 def test_judge_written_noah_lines_are_dropped():
@@ -172,10 +179,15 @@ def test_insight_is_skipped_on_the_turn_steps_start():
     assert d.note == "정리 시작" and "짚어 줄 것" not in d.memo
 
 
-def test_accept_without_clear_yes_returns_to_free_chat_and_no_declines_for_good():
+def test_offer_counts_as_accepted_unless_declined_and_judge_failure_returns_to_free_chat():
     r = Run()
     _into_steps(r)
-    d = r.say(LONG, JudgeResult())  # 답 없음/판단기 실패 → 정리를 시작하지 않는다
+    d = r.say(LONG, JudgeResult())  # 좋다 싫다 없이 하던 얘기를 이어 감 → 정리 시작(데모·가이드와 같다)
+    assert r.state["flow"] == "단계" and d.note == "정리 시작"
+
+    r = Run()
+    _into_steps(r)
+    d = r.say(LONG, None)  # 판단기 실패로 답을 모름 → 정리를 시작하지 않는다
     assert r.state["flow"] == "자유" and d.note == "제안 답 없음"
 
     r = Run()
@@ -258,9 +270,18 @@ def test_long_new_story_after_insight_gets_acknowledged_before_moving_on_twice()
     assert r.say(story, j).stage != "정리 중 이어가기"  # 정리 전체에서 2번까지
 
 
-def test_judge_wrap_flag_during_steps_starts_wrap():
+def test_judge_wrap_flag_is_ignored_during_steps():
     st = default_flow_state() | {"flow": "단계", "deep_at": 5}
-    assert Run(st, uc=6).say(LONG, JudgeResult(wrap=True)).stage == "마무리:핵심"
+    d = Run(st, uc=6).say(LONG, JudgeResult(wrap=True, ask_item="감정", ask="그때 어땠는지"))
+    assert d.stage == "단계: 감정"  # 정리 중엔 항목이나 턴 수로만 마무리한다
+
+
+def test_steps_wrap_up_only_after_more_than_max_turns():
+    st = default_flow_state() | {"flow": "단계", "deep_at": 1}
+    at_limit = Run(dict(st), uc=1 + cf.FLOW_DEEP_MAX_TURNS - 1).say(LONG, JudgeResult())
+    assert not at_limit.stage.startswith("마무리")
+    over = Run(dict(st), uc=1 + cf.FLOW_DEEP_MAX_TURNS).say(LONG, JudgeResult())
+    assert over.stage == "마무리:핵심"
 
 
 # ── 자유 대화 마무리 ────────────────────────────────────────────────
@@ -319,12 +340,34 @@ def test_vague_answers_open_the_door_instead_of_probing():
 # ── 안전 / 판단기 실패 / 동의 ───────────────────────────────────────
 
 
-def test_risk_keeps_state_and_gives_no_memo():
+def test_risk_gives_safety_memo_only_and_keeps_the_flow_but_records_items():
     r = Run()
-    r.say(LONG, JudgeResult(covered=("상황",)))
-    before = json.dumps(r.state, sort_keys=True)
-    d = r.say("사라지고 싶어", JudgeResult(risk=True, covered=("감정",), thread="x"))
-    assert d.memo == "" and json.dumps(d.state, sort_keys=True) == before
+    _into_steps(r)
+    before = dict(r.state)
+    d = r.say("사라지고 싶어", JudgeResult(risk=True, covered=("감정",), thread="x", read="y", accept="예"))
+    assert d.stage == cf.STAGE_SAFETY and not d.close_ordered
+    assert d.memo == f"[진행 메모: 이번에 할 것: {cf.SAFETY} / 이모지 없음]"
+    assert before["flow"] == "제안함" and r.state["flow"] == "자유"  # 답할 차례였던 제안은 거둔다
+    assert "감정" in r.state["covered"]  # 나온 항목은 쌓는다(데모와 같다)
+
+
+def test_turn_after_risk_is_not_read_as_accepting_the_offer():
+    r = Run()
+    _into_steps(r)
+    r.say("사라지고 싶어", JudgeResult(risk=True))
+    d = r.say("고마워 좀 나아", JudgeResult())
+    assert r.state["flow"] == "자유" and d.note != "정리 시작"
+    again = r.say(LONG, JudgeResult(offer=True))
+    assert again.stage != "정리 제안"  # 다시 제안하지 않는다
+
+
+def test_risk_during_steps_keeps_the_steps():
+    r = Run()
+    _into_steps(r)
+    r.say(LONG, JudgeResult(accept="예"))
+    assert r.state["flow"] == "단계"
+    r.say("사라지고 싶어", JudgeResult(risk=True))
+    assert r.state["flow"] == "단계"
 
 
 def test_judge_failure_runs_server_rules_but_holds_before_the_goodbye(cap4):
