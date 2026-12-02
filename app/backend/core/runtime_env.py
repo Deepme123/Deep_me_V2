@@ -14,8 +14,8 @@ _TEST_RENDER_SERVICE_NAMES = {"Deep_me_test_server"}
 _PROD_RENDER_SERVICE_IDS = {"srv-d267fau3jp1c73cmcr1g"}
 _PROD_RENDER_SERVICE_NAMES = {"Deep_me_V2"}
 
-ENV_PROD = "운영"
-ENV_TEST = "테스트"
+ENV_PROD = "운영 서버"
+ENV_TEST = "테스트 서버"
 ENV_LOCAL = "local"
 
 

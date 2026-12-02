@@ -151,7 +151,7 @@ def _record_for(exc: BaseException) -> logging.LogRecord:
 
 @pytest.mark.parametrize("exc, expected", CASES)
 def test_payload_never_contains_user_text_for_any_rule(exc, expected):
-    text = json.dumps(logging_config.build_error_payload(_record_for(exc), "운영"), ensure_ascii=False)
+    text = json.dumps(logging_config.build_error_payload(_record_for(exc), "운영 서버"), ensure_ascii=False)
 
     assert SECRET not in text
     assert expected in text
@@ -168,7 +168,7 @@ def test_payload_summary_shows_nearest_cause_detail():
         exc_info = sys.exc_info()
     record = logging.LogRecord("app.test", logging.ERROR, __file__, 1, "failed", (), exc_info)
 
-    embed = logging_config.build_error_payload(record, "운영")["embeds"][0]
+    embed = logging_config.build_error_payload(record, "운영 서버")["embeds"][0]
     summary = embed["description"].split("\n", 1)[0]
 
     assert summary.startswith("**RuntimeError @ test_safe_exception_detail.py:")
