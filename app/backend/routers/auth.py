@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from datetime import datetime
 from typing import Optional
@@ -26,6 +27,8 @@ from app.backend.core.tokens import (
     clear_refresh_cookie,
 )
 from app.core.auth import get_current_user
+
+logger = logging.getLogger(__name__)
 
 auth_router = APIRouter()
 
@@ -115,6 +118,12 @@ def _get_or_create_user(db: Session, *, email: str, name: str | None) -> User:
         db.refresh(user)
     return user
 
+def _google_failure_level(status_code: int) -> int:
+    # 5xx(Google 장애)와 429(호출 한도 초과)는 로그인 전체가 막히는 경우라 알림(ERROR)으로,
+    # 나머지 4xx는 사용자 토큰 만료·위조 같은 정상 거절이라 WARNING으로 남긴다.
+    return logging.ERROR if status_code >= 500 or status_code == 429 else logging.WARNING
+
+
 async def _verify_id_token_and_extract(
     http: httpx.AsyncClient,
     id_token: str,
@@ -123,6 +132,7 @@ async def _verify_id_token_and_extract(
 ) -> tuple[str, str | None]:
     r = await http.get(GOOGLE_TOKENINFO_URL, params={"id_token": id_token}, timeout=10.0)
     if r.status_code != 200:
+        logger.log(_google_failure_level(r.status_code), "Google tokeninfo request failed | status=%s", r.status_code)
         raise HTTPException(status_code=400, detail="유효하지 않은 id_token")
     data = r.json()
     if data.get("aud") != google_client_id:
@@ -138,6 +148,7 @@ async def _verify_id_token_and_extract(
 async def _fetch_userinfo_with_access_token(http: httpx.AsyncClient, access_token: str) -> tuple[str, str | None]:
     r = await http.get(GOOGLE_USERINFO_URL, headers={"Authorization": f"Bearer {access_token}"}, timeout=10.0)
     if r.status_code != 200:
+        logger.log(_google_failure_level(r.status_code), "Google userinfo request failed | status=%s", r.status_code)
         raise HTTPException(status_code=400, detail="access_token으로 userinfo 조회 실패")
     u = r.json()
     email = u.get("email")

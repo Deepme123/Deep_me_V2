@@ -114,9 +114,10 @@ class OpenAIProvider(LLMProvider):
                 last_error = exc
                 logger.warning("OpenAI chat stream failed for %s: %s", model, exc)
 
+        # 원인 예외를 이어 둬야 오류 알림이 API 상태 코드(예: HTTP 401 invalid_api_key)를 보여 줄 수 있다.
         raise RuntimeError(
             f"OpenAI text streaming failed for model={resolved.model}; last={last_error}"
-        )
+        ) from last_error
 
     def generate_json(
         self,
@@ -163,7 +164,7 @@ class OpenAIProvider(LLMProvider):
 
         raise RuntimeError(
             f"OpenAI JSON generation failed for model={resolved.model}; last={last_error}"
-        )
+        ) from last_error
 
     def _chat_to_responses_format(self, response_format: dict[str, Any]) -> dict[str, Any]:
         # chat.completions uses {"type": "json_schema", "json_schema": {"name": ..., "schema": ...}}

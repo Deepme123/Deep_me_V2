@@ -103,9 +103,9 @@ def analyze_dialogue_to_card(
                 "LLM card analysis attempt %d/%d failed: %s", attempt, max_attempts, exc
             )
 
-    logger.warning(
-        "LLM card analysis failed after %d attempts, returning fallback card: %s",
+    logger.error(
+        "LLM card analysis failed after %d attempts, returning fallback card",
         max_attempts,
-        last_exc,
+        exc_info=(type(last_exc), last_exc, last_exc.__traceback__) if last_exc else None,
     )
     return _build_fallback_card()

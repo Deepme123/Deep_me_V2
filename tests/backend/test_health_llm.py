@@ -196,7 +196,7 @@ class HealthLLMTests(unittest.TestCase):
             asyncio.run(module.health_llm_stream(request=None))
 
         self.assertEqual(ctx.exception.status_code, 503)
-        self.assertEqual(ctx.exception.detail, "llm_stream_error: boom")
+        self.assertEqual(ctx.exception.detail, "llm_stream_error")  # 예외 내용은 응답에 싣지 않는다
 
 
 if __name__ == "__main__":

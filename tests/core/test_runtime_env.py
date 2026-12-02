@@ -1,6 +1,6 @@
 import pytest
 
-from app.backend.core.runtime_env import is_local_runtime, is_test_runtime
+from app.backend.core.runtime_env import is_local_runtime, is_test_runtime, runtime_env_label
 
 TEST_SERVICE_ID = "srv-d9j0musm0tmc73a7ntv0"
 PROD_SERVICE_ID = "srv-d267fau3jp1c73cmcr1g"
@@ -39,3 +39,30 @@ def test_runtime_decision_table(monkeypatch, app_env, service_id, service_name, 
 
     assert is_local_runtime() is expected_local
     assert is_test_runtime() is expected_test
+
+
+# (RENDER_SERVICE_ID, RENDER_SERVICE_NAME) -> 알림 환경 이름. ID가 이름보다 우선한다(이름은 대시보드에서 바뀔 수 있음).
+@pytest.mark.parametrize(
+    "service_id, service_name, expected",
+    [
+        (None, None, "local"),
+        (PROD_SERVICE_ID, None, "운영"),
+        (None, "Deep_me_V2", "운영"),
+        (PROD_SERVICE_ID, "renamed-prod", "운영"),
+        (TEST_SERVICE_ID, None, "테스트"),
+        (None, "Deep_me_test_server", "테스트"),
+        (TEST_SERVICE_ID, "renamed-test", "테스트"),
+        (TEST_SERVICE_ID, "Deep_me_V2", "테스트"),
+        (PROD_SERVICE_ID, "Deep_me_test_server", "운영"),
+        ("srv-unknown", "some-preview", "some-preview"),
+        ("srv-unknown", None, "srv-unknown"),
+    ],
+)
+def test_runtime_env_label_table(monkeypatch, service_id, service_name, expected):
+    for key, value in (("RENDER_SERVICE_ID", service_id), ("RENDER_SERVICE_NAME", service_name)):
+        if value is None:
+            monkeypatch.delenv(key, raising=False)
+        else:
+            monkeypatch.setenv(key, value)
+
+    assert runtime_env_label() == expected

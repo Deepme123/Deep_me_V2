@@ -82,7 +82,7 @@ async def _run_pr_pipeline(payload: dict, signature: str, raw_body: bytes) -> No
         commits = await _fetch_pr_commits(commits_url)
     except Exception as e:
         error_msg = _handle_http_error(e)
-        logger.error(f"PR 커밋 목록 조회 실패: {error_msg}")
+        logger.exception("PR 커밋 목록 조회 실패")
         await _send_discord({"embeds": [{
             "title": f"⚠️ PR #{pr_number} 커밋 기록 조회 실패",
             "description": error_msg,
@@ -151,7 +151,7 @@ async def _run_pipeline(payload: dict, signature: str, raw_body: bytes) -> None:
     # Deploy Hook은 Render 대시보드에서만 발급 가능해서, API 키만으로도
     # 같은 결과(수동 발급 없이 배포 트리거)를 낼 수 있게 하기 위함.
     if not cfg["deploy_hook"] and not (cfg["api_key"] and cfg["service_id"]):
-        logger.error(f"RENDER_DEPLOY_HOOK_URL_{env_name.upper()} 및 API 키/서비스ID 모두 미설정")
+        logger.error("RENDER_DEPLOY_HOOK_URL_%s 및 API 키/서비스ID 모두 미설정", env_name.upper())
         await _send_discord(_build_discord_embed(
             False, commit_sha, commit_message, author,
             f"RENDER_DEPLOY_HOOK_URL_{env_name.upper()} 또는 "
@@ -179,7 +179,11 @@ async def _run_pipeline(payload: dict, signature: str, raw_body: bytes) -> None:
             logger.info(f"Render 배포 트리거 완료 — deploy_id: {deploy_id}")
     except Exception as e:
         error_msg = _handle_http_error(e)
-        logger.error(f"Render 배포 트리거 실패: {error_msg}")
+        if isinstance(e, httpx.HTTPStatusError):
+            # 이 예외의 메시지는 요청 URL 전체(배포 훅 키 포함)를 담으므로 트레이스백 없이 상태 코드만 남긴다.
+            logger.error("Render 배포 트리거 실패 | status=%s", e.response.status_code)
+        else:
+            logger.exception("Render 배포 트리거 실패")
         await _send_discord(_build_discord_embed(
             False, commit_sha, commit_message, author, error_msg, None, env_label
         ), cfg["discord"])
