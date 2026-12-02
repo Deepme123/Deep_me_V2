@@ -119,21 +119,21 @@ def _raise_chained():
         raise ConnectionRefusedError(111, "Connection refused") from inner
 
 
-def _embed(record, env="운영"):
+def _embed(record, env="운영 서버"):
     return logging_config.build_error_payload(record, env)["embeds"][0]
 
 
 def test_payload_title_shows_env_exception_and_logger():
-    embed = _embed(_exc_record(ValueError("bad"), name="apscheduler.executors.default"), env="테스트")
+    embed = _embed(_exc_record(ValueError("bad"), name="apscheduler.executors.default"), env="테스트 서버")
 
-    assert embed["title"] == "🔴 [테스트] ValueError — apscheduler.executors.default"
+    assert embed["title"] == "🔴 [테스트 서버] ValueError — apscheduler.executors.default"
     assert embed["description"].startswith("**ValueError @ test_logging_config.py:")
     assert "_exc_record" in embed["description"].split("\n", 1)[0]
 
 
 def test_payload_colors_differ_by_env():
     record = _record("failed")
-    colors = {env: _embed(record, env)["color"] for env in ("운영", "테스트", "local")}
+    colors = {env: _embed(record, env)["color"] for env in ("운영 서버", "테스트 서버", "local")}
 
     assert len(set(colors.values())) == 3
 
@@ -218,7 +218,7 @@ def test_payload_cuts_long_call_path_to_description_limit(monkeypatch):
 def test_payload_without_exception_uses_message_as_summary():
     embed = _embed(_record("task recommend failed | %s", ("timeout",)))
 
-    assert embed["title"] == "🔴 [운영] ERROR — app.test"
+    assert embed["title"] == "🔴 [운영 서버] ERROR — app.test"
     assert embed["description"] == "**task recommend failed | ‹생략›**"
     assert [f["name"] for f in embed["fields"]] == ["발생 시각", "로거"]
 
@@ -268,7 +268,7 @@ def test_emit_posts_payload_with_runtime_env(monkeypatch):
 
     handler.emit(_record("failed"))
 
-    assert sent[0]["embeds"][0]["title"].startswith("🔴 [테스트] ")
+    assert sent[0]["embeds"][0]["title"].startswith("🔴 [테스트 서버] ")
 
 
 def test_setup_logging_attaches_handler_to_uvicorn_error(monkeypatch):
@@ -349,7 +349,7 @@ _SECRET = "오늘 엄마랑 크게 싸웠어"  # 사용자 대화로 가정한 �
 def _payload_text(record) -> str:
     import json
 
-    return json.dumps(logging_config.build_error_payload(record, "운영"), ensure_ascii=False)
+    return json.dumps(logging_config.build_error_payload(record, "운영 서버"), ensure_ascii=False)
 
 
 def test_payload_never_contains_exception_message():

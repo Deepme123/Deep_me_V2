@@ -408,7 +408,7 @@ def _alert_summary(exc: BaseException) -> str:
     from app.backend.core.logging_config import build_error_payload
 
     record = logging.LogRecord("app.test", logging.ERROR, __file__, 1, "failed", (), (type(exc), exc, exc.__traceback__))
-    return build_error_payload(record, "운영")["embeds"][0]["description"].split("\n", 1)[0]
+    return build_error_payload(record, "운영 서버")["embeds"][0]["description"].split("\n", 1)[0]
 
 
 def test_stream_text_failure_keeps_api_error_as_cause_for_alerts():
