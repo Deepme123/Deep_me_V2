@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -9,6 +10,7 @@ from app.backend.services.stream_bridge import iter_chunks_async
 from app.backend.core.rate_limit import limiter
 
 router = APIRouter(prefix="/health", tags=["health"])
+logger = logging.getLogger(__name__)
 
 DEFAULT_PONG_PROMPT = "\ub108\ub294 \uac04\ub2e8\ud788 \ud55c \ub2e8\uc5b4\ub85c\ub9cc \ub300\ub2f5\ud574: pong"
 HEALTHCHECK_QUERY_DESCRIPTION = (
@@ -62,8 +64,10 @@ async def health_llm_stream(
         if msg == "empty_completion_from_llm":
             raise HTTPException(status_code=503, detail="llm_empty_response")
         raise
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"llm_stream_error: {e}")
+    except Exception:
+        # 인증 없이 열린 엔드포인트라 예외 내용은 응답에 싣지 않고 서버 로그에만 남긴다.
+        logger.exception("health llm stream failed")
+        raise HTTPException(status_code=503, detail="llm_stream_error")
 
     text = ("".join(tokens)).strip()
     if not text:

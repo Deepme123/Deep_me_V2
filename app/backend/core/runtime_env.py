@@ -11,6 +11,12 @@ _LOCAL_APP_ENVS = {"development", "local"}
 # 운영 서비스(srv-d267fau3jp1c73cmcr1g / Deep_me_V2)는 어느 목록에도 없으므로 계속 차단된다.
 _TEST_RENDER_SERVICE_IDS = {"srv-d9j0musm0tmc73a7ntv0"}
 _TEST_RENDER_SERVICE_NAMES = {"Deep_me_test_server"}
+_PROD_RENDER_SERVICE_IDS = {"srv-d267fau3jp1c73cmcr1g"}
+_PROD_RENDER_SERVICE_NAMES = {"Deep_me_V2"}
+
+ENV_PROD = "운영 서버"
+ENV_TEST = "테스트 서버"
+ENV_LOCAL = "local"
 
 
 def is_local_runtime() -> bool:
@@ -23,3 +29,19 @@ def is_test_runtime() -> bool:
         or os.getenv("RENDER_SERVICE_ID", "") in _TEST_RENDER_SERVICE_IDS
         or os.getenv("RENDER_SERVICE_NAME", "") in _TEST_RENDER_SERVICE_NAMES
     )
+
+
+def runtime_env_label() -> str:
+    """알림에 붙일 실행 환경 이름. 알 수 없는 Render 서비스는 서비스 이름을 그대로 쓴다."""
+    service_id = os.getenv("RENDER_SERVICE_ID", "")
+    service_name = os.getenv("RENDER_SERVICE_NAME", "")
+    # 서비스 ID는 바뀌지 않으므로 먼저 보고, 모르는 ID일 때만 이름을 본다.
+    if service_id in _PROD_RENDER_SERVICE_IDS:
+        return ENV_PROD
+    if service_id in _TEST_RENDER_SERVICE_IDS:
+        return ENV_TEST
+    if service_name in _PROD_RENDER_SERVICE_NAMES:
+        return ENV_PROD
+    if service_name in _TEST_RENDER_SERVICE_NAMES:
+        return ENV_TEST
+    return service_name or service_id or ENV_LOCAL

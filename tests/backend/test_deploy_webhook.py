@@ -86,3 +86,61 @@ class TestFetchPrCommitsRejectsForeignHost:
 
         with pytest.raises(ValueError):
             asyncio.run(pr_history._fetch_pr_commits("https://attacker.example/steal"))
+
+
+def _app_log_text(caplog) -> str:
+    # httpx 자체의 요청 로그는 setup_logging이 WARNING으로 올려 막는다(test_logging_config에서 고정).
+    return "\n".join(caplog.handler.format(r) for r in caplog.records if r.name.startswith("app."))
+
+
+class TestHttpFailureLogsHideSecretUrls:
+    """웹훅 URL(토큰)·배포 훅 URL(키)은 로그(stdout)에도 남기지 않는다. 상태 코드는 남긴다."""
+
+    SECRET_URL = "https://discord.com/api/webhooks/123/SECRET_WEBHOOK_TOKEN"
+
+    @staticmethod
+    def _patch_client(monkeypatch, module, status: int):
+        real_client = httpx.AsyncClient
+
+        def _client(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(lambda request: httpx.Response(status))
+            return real_client(*args, **kwargs)
+
+        monkeypatch.setattr(module.httpx, "AsyncClient", _client)
+
+    @pytest.mark.parametrize("sender", ["_send_discord", "_send_discord_file"])
+    def test_discord_404_logs_status_without_url(self, monkeypatch, caplog, sender):
+        from app.backend.services import deploy_discord
+
+        self._patch_client(monkeypatch, deploy_discord, 404)
+        args = ({"embeds": []}, self.SECRET_URL) if sender == "_send_discord" else ({"embeds": []}, "a.txt", "x", self.SECRET_URL)
+
+        with caplog.at_level("INFO"):
+            asyncio.run(getattr(deploy_discord, sender)(*args))
+
+        assert "SECRET_WEBHOOK_TOKEN" not in _app_log_text(caplog)
+        assert any(r.levelname == "ERROR" and r.args == (404,) for r in caplog.records)
+
+    def test_render_deploy_hook_failure_logs_status_without_key(self, monkeypatch, caplog):
+        from app.backend.routers import deploy_webhook
+
+        self._patch_client(monkeypatch, deploy_webhook, 500)
+        sent = []
+
+        async def _fake_send(payload, url):
+            sent.append(payload)
+
+        monkeypatch.setattr(deploy_webhook, "_send_discord", _fake_send)
+        monkeypatch.setitem(
+            deploy_webhook.ENV_CONFIGS["prod"], "deploy_hook", "https://api.render.com/deploy/srv-x?key=SECRET_HOOK_KEY"
+        )
+
+        monkeypatch.setattr(deploy_webhook, "_signature_required_and_valid", lambda *_a: True)
+        payload = {"ref": "refs/heads/main", "head_commit": {"id": "abcdef1234", "message": "msg", "author": {"name": "me"}}}
+
+        with caplog.at_level("INFO"):
+            asyncio.run(deploy_webhook._run_pipeline(payload, "sig", b"{}"))
+
+        assert "SECRET_HOOK_KEY" not in _app_log_text(caplog)
+        assert any(r.levelname == "ERROR" and r.args == (500,) for r in caplog.records)
+        assert sent  # 배포 실패 알림 자체는 그대로 나간다

@@ -128,7 +128,7 @@ def generate_reflection_messages(
             for item in structured.reflections
             if item.desire in desire_labels
         }
-    except Exception as exc:
-        logger.warning("Failed to generate need card reflection messages: %s", exc)
+    except Exception:
+        logger.exception("Failed to generate need card reflection messages | session_id=%s", session_id)
         db.rollback()
         return {}

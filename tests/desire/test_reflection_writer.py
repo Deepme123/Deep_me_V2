@@ -78,6 +78,19 @@ class ReflectionWriterTests(unittest.TestCase):
 
         self.assertEqual(result, {})
 
+    def test_llm_failure_logs_error_with_session_id_for_alert(self):
+        provider = _FakeProvider(error=RuntimeError("LLM response was not valid JSON."))
+        session_id = uuid4()
+
+        with patch.object(reflection_writer, "_fetch_analysis_card", return_value=_fake_card()), \
+             patch.object(reflection_writer, "get_llm_provider", return_value=provider), \
+             self.assertLogs(reflection_writer.logger, level="ERROR") as logs:
+            reflection_writer.generate_reflection_messages(MagicMock(), session_id, ["소속감"])
+
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn(str(session_id), logs.records[0].getMessage())
+        self.assertIsNotNone(logs.records[0].exc_info)
+
     def test_returns_empty_dict_when_db_lookup_raises(self):
         db = MagicMock()
 

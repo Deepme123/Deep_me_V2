@@ -1,4 +1,6 @@
+import asyncio
 import importlib
+import logging
 import os
 import sys
 from contextlib import contextmanager
@@ -1078,3 +1080,89 @@ def test_flow_debug_payload_reports_wrap_position_and_judge_failure():
     assert payload["judge_ok"] is False and payload["judge"] == {}
     none_wrap = emotion_ws.flow_debug_payload(None, FlowDecision("", {"flow": "자유"}), user_count=1, elapsed_ms=0)
     assert none_wrap["wrap"] == [] and none_wrap["wrap_idx"] is None
+
+
+def _error_records(caplog):
+    return [r for r in caplog.records if r.name == emotion_ws.logger.name and r.levelno >= logging.ERROR]
+
+
+def test_assistant_stream_failure_logs_error_for_alert(ws_harness, monkeypatch, caplog):
+    ws_harness[0].current_steps = [3]
+
+    def failing_stream(**_kwargs):
+        raise RuntimeError("llm down")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(emotion_ws, "stream_noa_response", failing_stream)
+
+    with caplog.at_level(logging.INFO), _open_ws(ws_harness[1]) as ws:
+        events = _send_message_and_collect(ws, "안녕", ["message_start", "message_end", "error"])
+
+    assert events[2]["message"].startswith("stream_failed:")
+    errors = _error_records(caplog)
+    assert [r.msg for r in errors] == ["WS assistant reply failed | session_id=%s"]
+    assert errors[0].exc_info is not None
+
+
+def test_assistant_stream_timeout_logs_error_for_alert(ws_harness, monkeypatch, caplog):
+    ws_harness[0].current_steps = [3]
+    monkeypatch.setattr(emotion_ws.CFG, "LLM_STREAM_TIMEOUT", 0.05)
+
+    # 스레드 브리지를 거치지 않는 비동기 대역으로 늦춘다 — 스레드로 늦추면 타임아웃 뒤에도 남아 닫힌 루프에 쓴다.
+    async def slow_chunks(_gen):
+        await asyncio.sleep(1)
+        yield "늦은 응답"
+
+    monkeypatch.setattr(emotion_ws, "iter_chunks_async", slow_chunks)
+
+    with caplog.at_level(logging.INFO), _open_ws(ws_harness[1]) as ws:
+        events = _send_message_and_collect(ws, "안녕", ["message_start", "message_end", "error"])
+
+    assert events[2]["message"] == "stream_timeout"
+    assert [r.msg for r in _error_records(caplog)] == [
+        "WS assistant reply timed out | session_id=%s timeout=%ss"
+    ]
+
+
+def test_empty_assistant_reply_logs_error_for_alert(ws_harness, caplog):
+    store, client = ws_harness
+    store.current_steps = [3]
+    store.llm_outputs = ["   "]
+
+    with caplog.at_level(logging.INFO), _open_ws(client) as ws:
+        events = _send_message_and_collect(ws, "안녕", ["message_start", "message_end", "error"])
+
+    assert events[2]["message"] == "empty_assistant_response"
+    assert [r.msg for r in _error_records(caplog)] == ["WS assistant reply empty | session_id=%s"]
+
+
+def test_successful_reply_logs_no_error(ws_harness, caplog):
+    store, client = ws_harness
+    store.current_steps = [3]
+    store.llm_outputs = ["응답"]
+
+    with caplog.at_level(logging.INFO), _open_ws(client) as ws:
+        _send_message_and_collect(ws, "안녕", ["message_start", "message_delta", "message_end", "message"])
+
+    assert _error_records(caplog) == []
+
+
+def test_send_backpressure_during_reply_is_not_alerted(ws_harness, monkeypatch, caplog):
+    # 송신 큐가 차는 건 느린 클라이언트 망 탓이라, 응답 실패 알림(ERROR)으로 남기지 않는다.
+    store, client = ws_harness
+    store.current_steps = [3]
+    store.llm_outputs = ["응답"]
+    original = emotion_ws._EmotionWSHandler.guard_send
+
+    async def guard_send(self, data):
+        if data.get("type") == "message_delta":
+            raise emotion_ws.SendBackpressure("send_queue_backpressure")
+        await original(self, data)
+
+    monkeypatch.setattr(emotion_ws._EmotionWSHandler, "guard_send", guard_send)
+
+    with caplog.at_level(logging.INFO), _open_ws(client) as ws:
+        events = _send_message_and_collect(ws, "안녕", ["message_start", "message_end", "error"])
+
+    assert events[2]["message"] == "send_backpressure"
+    assert _error_records(caplog) == []
