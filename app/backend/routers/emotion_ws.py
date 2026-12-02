@@ -545,8 +545,17 @@ class _EmotionWSHandler:
                 await self.guard_send(EmotionMessageResponse(type="message_delta", delta=final).model_dump())
         except asyncio.TimeoutError:
             stream_failed_reason = "stream_timeout"
+            logger.error(
+                "WS assistant reply timed out | session_id=%s timeout=%ss",
+                self.session_id,
+                CFG.LLM_STREAM_TIMEOUT,
+            )
+        except SendBackpressure:
+            # 클라이언트 쪽 송신 지연이라 장애 알림 대상이 아니다.
+            stream_failed_reason = "send_backpressure"
         except Exception as e:
             stream_failed_reason = f"stream_failed:{safe_str(e)}"
+            logger.exception("WS assistant reply failed | session_id=%s", self.session_id)
         finally:
             await self.guard_send(EmotionMessageResponse(type="message_end").model_dump())
 
@@ -569,6 +578,7 @@ class _EmotionWSHandler:
 
         assistant_text = "".join(assistant_chunks).strip()
         if not assistant_text:
+            logger.error("WS assistant reply empty | session_id=%s", self.session_id)
             await self.guard_send({"type": "error", "message": "empty_assistant_response", "turn_dropped": True})
             return False
 
@@ -808,7 +818,7 @@ class _EmotionWSHandler:
                 )
             except Exception as e:
                 self.recommend_fuse_tripped = True
-                logger.error("task recommend failed | %s", safe_str(e))
+                logger.exception("task recommend failed | session_id=%s", self.session_id)
                 await self.guard_send({"type": "error", "message": f"recommend failed: {safe_str(e)}"})
                 return False
 

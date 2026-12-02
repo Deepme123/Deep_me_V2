@@ -388,3 +388,49 @@ def test_per_request_reasoning_effort_overrides_env_default(monkeypatch):
 
     assert responses.stream_calls[0]["reasoning"] == {"effort": "low"}
     assert "temperature" not in responses.stream_calls[0]
+
+
+def _auth_error():
+    import httpx
+    from openai import AuthenticationError
+
+    request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+    return AuthenticationError(
+        "Incorrect API key provided",
+        response=httpx.Response(401, request=request),
+        body={"code": "invalid_api_key"},
+    )
+
+
+def _alert_summary(exc: BaseException) -> str:
+    import logging
+
+    from app.backend.core.logging_config import build_error_payload
+
+    record = logging.LogRecord("app.test", logging.ERROR, __file__, 1, "failed", (), (type(exc), exc, exc.__traceback__))
+    return build_error_payload(record, "운영")["embeds"][0]["description"].split("\n", 1)[0]
+
+
+def test_stream_text_failure_keeps_api_error_as_cause_for_alerts():
+    client = FakeClient(responses=FakeResponsesAPI(), chat_error=_auth_error())
+    provider = OpenAIProvider(settings=_build_settings("gpt-4o-mini"), client=client)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        list(provider.stream_text(messages=[LLMMessage(role="user", content="hi")]))
+
+    assert exc_info.value.__cause__ is not None
+    assert _alert_summary(exc_info.value).endswith("← 원인: AuthenticationError: HTTP 401 invalid_api_key**")
+
+
+def test_generate_json_failure_keeps_api_error_as_cause_for_alerts():
+    client = FakeClient(responses=FakeResponsesAPI(), chat_error=_auth_error())
+    provider = OpenAIProvider(settings=_build_settings("gpt-4o-mini"), client=client)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        provider.generate_json(
+            messages=[LLMMessage(role="user", content="hi")],
+            schema=LLMJsonSchema(name="sample", schema={"type": "object"}),
+        )
+
+    assert exc_info.value.__cause__ is not None
+    assert _alert_summary(exc_info.value).endswith("← 원인: AuthenticationError: HTTP 401 invalid_api_key**")

@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 import httpx
 
-from app.backend.services.deploy_notify_utils import _handle_http_error, _now_utc, _short_sha
+from app.backend.services.deploy_notify_utils import _now_utc, _short_sha
 
 logger = logging.getLogger(__name__)
 
@@ -66,8 +66,11 @@ async def _send_discord(embed_payload: dict[str, Any], webhook_url: str) -> None
             )
             resp.raise_for_status()
             logger.info("Discord 알림 전송 완료")
-    except Exception as e:
-        logger.error(f"Discord 알림 실패: {_handle_http_error(e)}")
+    except httpx.HTTPStatusError as e:
+        # 이 예외의 메시지는 요청 URL 전체(웹훅 토큰 포함)를 담으므로 트레이스백 없이 상태 코드만 남긴다.
+        logger.error("Discord 알림 실패 | status=%s", e.response.status_code)
+    except Exception:
+        logger.exception("Discord 알림 실패")
 
 
 async def _send_discord_file(
@@ -88,5 +91,8 @@ async def _send_discord_file(
             )
             resp.raise_for_status()
             logger.info(f"Discord 파일 첨부 알림 전송 완료: {filename}")
-    except Exception as e:
-        logger.error(f"Discord 파일 첨부 알림 실패: {_handle_http_error(e)}")
+    except httpx.HTTPStatusError as e:
+        # 이 예외의 메시지는 요청 URL 전체(웹훅 토큰 포함)를 담으므로 트레이스백 없이 상태 코드만 남긴다.
+        logger.error("Discord 파일 첨부 알림 실패 | status=%s", e.response.status_code)
+    except Exception:
+        logger.exception("Discord 파일 첨부 알림 실패")

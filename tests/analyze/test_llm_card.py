@@ -356,6 +356,26 @@ class LLMCardTests(unittest.TestCase):
         self.assertEqual(card.model_dump(), sc.CardCreate().model_dump())
         self.assertEqual(len(provider.calls), 2)
 
+    def test_final_failure_logs_error_with_last_exception_for_alert(self) -> None:
+        # 빈 카드 대체는 호출부에서 "502 card generation failed"로만 보이므로, 원인을 ERROR로 남겨야 알림에 실린다.
+        provider = _SequenceFakeProvider([RuntimeError("first failure"), RuntimeError("second failure")])
+
+        with patch.object(llm_card, "get_card_provider", return_value=provider), \
+             self.assertLogs(llm_card.logger, level="ERROR") as logs:
+            llm_card.analyze_dialogue_to_card(_build_turns())
+
+        self.assertEqual(len(logs.records), 1)
+        exc_info = logs.records[0].exc_info
+        self.assertIsNotNone(exc_info)
+        self.assertEqual(str(exc_info[1]), "second failure")
+
+    def test_retry_success_logs_no_error(self) -> None:
+        provider = _SequenceFakeProvider([RuntimeError("transient"), {"summary": "Recovered on retry."}])
+
+        with patch.object(llm_card, "get_card_provider", return_value=provider), \
+             self.assertNoLogs(llm_card.logger, level="ERROR"):
+            llm_card.analyze_dialogue_to_card(_build_turns())
+
     def test_wrapping_quotes_are_stripped_from_quote_fields(self) -> None:
         # 따옴표 중복 회귀: LLM이 quote를 따옴표로 감싸 보내거나 발화 원문에
         # 따옴표가 있으면, UI에서 다시 감쌀 때 중복이 발생한다. 저장 전에 감싸는

@@ -240,8 +240,8 @@ def analyze_needs_sync(
     personalization_hint = _resolve_personalization_hint(db, session_id)
     try:
         need_scores = _call_llm(conversation_text, personalization_hint)
-    except Exception as exc:
-        logger.error("Using fallback need scores because analysis failed: %s", exc)
+    except Exception:
+        logger.exception("Using fallback need scores because analysis failed")
         need_scores = _fallback_need_scores()
 
     top4 = need_scores[:4]
