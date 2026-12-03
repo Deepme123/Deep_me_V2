@@ -111,31 +111,32 @@ def _build_need_scores(items: List[LLMNeedItem]) -> List[NeedScore]:
         if item.rank < current.rank or (item.rank == current.rank and item.score > current.score):
             best_by_code[item.code] = item
 
-    for code in NeedCode:
-        if code not in best_by_code:
-            best_by_code[code] = LLMNeedItem(
-                code=code,
-                score=DEFAULT_NEED_SCORE,
-                rank=99,
-                rationale="Added by server because the model omitted this need.",
-            )
-
-    ordered_items = sorted(
-        best_by_code.values(),
-        key=lambda item: (item.rank, -item.score, item.code.value),
-    )
+    ordered = [
+        (item.code, item.score, item.rationale)
+        for item in sorted(
+            best_by_code.values(),
+            key=lambda item: (item.rank, -item.score, item.code.value),
+        )
+    ]
+    # LLM이 코드를 겹쳐 주면 빠진 욕구가 생긴다. LLMNeedItem은 rank 1~8만 받으므로 검증 모델을
+    # 거치지 않고 맨 뒤에 붙인다(최종 rank는 아래에서 다시 매긴다).
+    ordered += [
+        (code, DEFAULT_NEED_SCORE, "Added by server because the model omitted this need.")
+        for code in NeedCode
+        if code not in best_by_code
+    ]
 
     needs: List[NeedScore] = []
-    for idx, item in enumerate(ordered_items, start=1):
-        meta = NEEDS_METADATA[item.code]
+    for idx, (code, score, rationale) in enumerate(ordered, start=1):
+        meta = NEEDS_METADATA[code]
         needs.append(
             NeedScore(
-                code=item.code,
+                code=code,
                 label_ko=meta["label_ko"],
                 label_en=meta["label_en"],
-                score=item.score,
+                score=score,
                 rank=idx,
-                rationale=item.rationale,
+                rationale=rationale,
             )
         )
 
