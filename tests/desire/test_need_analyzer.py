@@ -102,6 +102,27 @@ class NeedAnalyzerTests(unittest.TestCase):
         )
         self.assertEqual([item.rank for item in result.needs], list(range(1, 9)))
 
+    # 2026-12-03 운영: LLM이 코드를 겹쳐 주면 빠진 욕구를 rank=99로 채우다 검증 오류가 나
+    # 대화와 무관한 기본 점수로 저장됐다.
+    def test_call_llm_keeps_llm_scores_when_codes_are_duplicated(self) -> None:
+        payload = _valid_need_payload()
+        codes = [code.value for code in need_analyzer.NeedCode]
+        missing = codes[-1]
+        payload["needs"][-1] = {"code": codes[0], "score": 5, "rank": 8, "rationale": "dup"}
+        payload["needs"][-2]["score"] = 10
+        provider = _FakeProvider(payload=payload)
+
+        with patch.object(need_analyzer, "get_llm_provider", return_value=provider):
+            needs = need_analyzer._call_llm("conversation")
+
+        self.assertEqual([n.rank for n in needs], list(range(1, 9)))
+        self.assertEqual(sorted(need_analyzer.NeedCode(n.code).value for n in needs), sorted(codes))
+        self.assertEqual(need_analyzer.NeedCode(needs[0].code).value, codes[0])
+        self.assertEqual(needs[0].score, 100)
+        # LLM이 준 꼴찌(점수 10)보다 기본 점수(50)가 높아도 빠진 욕구는 맨 뒤다.
+        self.assertEqual(needs[-2].score, 10)
+        self.assertEqual(need_analyzer.NeedCode(needs[-1].code).value, missing)
+        self.assertEqual(needs[-1].score, need_analyzer.DEFAULT_NEED_SCORE)
 
 class PersonalizationHintTests(unittest.TestCase):
     def test_build_hint_returns_empty_when_no_selections(self) -> None:
