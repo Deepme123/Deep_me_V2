@@ -145,6 +145,12 @@ DISCORD_ERROR_WEBHOOK_URL=   # 설정 시 ERROR 이상 로그를 해당 Discord 
 각각 배포를 트리거하고 Discord로 결과를 알린다. GitHub는 브랜치 필터 없이 모든
 push 이벤트를 보내므로 웹훅 자체는 하나만 등록하면 되고, 브랜치별 라우팅은
 코드(`BRANCH_ENV_MAP`)에서 처리한다.
+push의 모든 커밋이 문서(`docs/` 아래, 저장소 루트의 `*.md`)만 바꿨으면 배포하지 않는다(`is_docs_only_push`, 알림도 없음).
+재배포가 무료 인스턴스를 재시작해 진행 중인 감정대화 연결을 끊기 때문이다. force push·브랜치 생성(이전 배포와의 차이가
+커밋 목록에 다 담기지 않음), 파일 정보가 없는 push, 커밋이 2048개(웹훅 commits 상한) 이상인 push는 배포한다.
+그래서 직전 배포가 실패했거나 직전 push의 웹훅이 전달되지 않았을 때(재시작 중인 서버가 받지 못함 등) 문서 커밋을 push해도
+다시 배포되지 않는다 — Render 대시보드에서 재배포하거나 GitHub 웹훅 설정의 Recent Deliveries에서 놓친 전달을 Redeliver한다.
+Render 대시보드의 자체 Auto-Deploy가 켜져 있으면 이 판단과 상관없이 Render가 배포하므로, 이 웹훅만 배포 경로여야 한다.
 
 ```env
 GITHUB_WEBHOOK_SECRET=              # /webhook/github 서명(HMAC) 검증용, 운영/테스트 공용

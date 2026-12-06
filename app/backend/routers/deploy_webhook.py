@@ -29,6 +29,29 @@ logger = logging.getLogger(__name__)
 # main → 운영 / develop → 테스트로 라우팅하는 건 코드에서 처리한다.
 BRANCH_ENV_MAP = {"main": "prod", "develop": "test"}
 
+# GitHub push 웹훅의 commits는 최대 2048개다. 그 이상이면 빠진 커밋의 파일을 알 수 없어 배포한다.
+_PUSH_PAYLOAD_COMMIT_LIMIT = 2048
+
+
+def _is_doc_path(path: str) -> bool:
+    # `.md`는 저장소 루트만 문서로 본다. app/ 등 아래의 .md는 런타임이 읽는 리소스일 수 있다.
+    return path.startswith("docs/") or ("/" not in path and path.endswith(".md"))
+
+
+def is_docs_only_push(commits: list[dict] | None, *, forced: bool = False, created: bool = False) -> bool:
+    """push의 모든 커밋이 문서(`docs/` 아래, 루트의 `*.md`)만 바꿨는지. 그렇다면 배포하지 않는다.
+
+    문서만 바뀌어도 재배포하면 무료 인스턴스가 재시작돼 진행 중인 연결이 끊긴다. force push·브랜치 생성은
+    commits에 이전 배포와의 차이가 다 담기지 않고, 파일 정보가 없거나 커밋 목록이 잘렸을 수 있으면 확신할 수
+    없으므로 False(배포)다.
+    """
+    if forced or created or not commits or len(commits) >= _PUSH_PAYLOAD_COMMIT_LIMIT:
+        return False
+    paths = [path for commit in commits for key in ("added", "modified", "removed") for path in commit.get(key) or []]
+    if not paths:
+        return False
+    return all(_is_doc_path(path) for path in paths)
+
 ENV_CONFIGS: dict[str, dict[str, str]] = {
     "prod": {
         "label": "운영",
@@ -144,6 +167,10 @@ async def _run_pipeline(payload: dict, signature: str, raw_body: bytes) -> None:
         or commit.get("author", {}).get("name", "unknown")
     )
     logger.info(f"'{branch}' 브랜치({env_label}) push 감지: {_short_sha(commit_sha)} by {author}")
+
+    if is_docs_only_push(commits, forced=bool(payload.get("forced")), created=bool(payload.get("created"))):
+        logger.info("문서만 바뀐 push — 배포 건너뜀 | %s", _short_sha(commit_sha))
+        return
 
     # 4. Render 배포 트리거
     # Deploy Hook URL이 있으면 그걸 우선 쓰고(기존 방식), 없으면
