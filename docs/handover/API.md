@@ -719,7 +719,7 @@ LLM이 일반 프롬프트 기반으로 태스크를 추천·생성합니다.
 ### `POST /webhook/github`
 
 GitHub push/PR merge 이벤트를 받아 Render 배포를 트리거하고 Discord로 결과를
-알립니다. `main` push → 운영(PROD) 배포, `develop` push → 테스트(TEST) 배포,
+알립니다. `main` push → 운영(PROD) 배포, `develop` push → 테스트(TEST) 배포(둘 다 문서만 바꾼 push는 배포하지 않음, `DEPLOYMENT.md` 참조),
 `main`으로 merge된 PR → 운영 채널로 커밋 기록 파일 전송. `GITHUB_WEBHOOK_SECRET`이
 설정된 경우 `X-Hub-Signature-256` HMAC 서명 검증을 통과해야 처리됩니다. 자세한
 환경변수는 `DEPLOYMENT.md` 참조.

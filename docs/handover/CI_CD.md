@@ -35,6 +35,7 @@ Settings → Webhooks에 이 URL이 등록되어 있어야 동작합니다.
 `BRANCH_ENV_MAP`(`app/backend/routers/deploy_webhook.py`)이 브랜치를 배포
 대상으로 매핑합니다: `main` → 운영(`deep-me-v2`), `develop` → 테스트
 (`deep-me-v2-test`, `render.yaml` 참조). 그 외 브랜치로의 push는 무시됩니다.
+문서(`docs/` 아래, 루트의 `*.md`)만 바꾼 push도 배포하지 않습니다(`is_docs_only_push`, 자세한 조건은 `DEPLOYMENT.md`).
 
 ```
 GitHub main/develop push
@@ -43,6 +44,7 @@ GitHub main/develop push
 POST /webhook/github  (X-GitHub-Event: push)
     │  서명 검증 (GITHUB_WEBHOOK_SECRET, HMAC-SHA256)
     │  branch가 BRANCH_ENV_MAP에 없으면 무시
+    │  문서만 바꾼 push면 무시(is_docs_only_push)
     ▼
 Render Deploy Hook 호출 (RENDER_DEPLOY_HOOK_URL_PROD 또는 _TEST)
     │
@@ -87,7 +89,7 @@ pull_request 이벤트는 배포와 무관하게 "무엇이 merge됐는지" 기�
 ## 3. 배포 절차
 
 `render.yaml`에 서비스가 두 개 정의되어 있습니다: 프로덕션(`deep-me-v2`,
-`main` push로 배포)과 테스트(`deep-me-v2-test`, `develop` push로 배포). 즉
+`main` push로 배포)과 테스트(`deep-me-v2-test`, `develop` push로 배포, 둘 다 문서만 바꾼 push는 제외). 즉
 `develop`이 사실상 스테이징 환경 역할을 겸합니다.
 
 실제 흐름 (CLAUDE.md 브랜치 전략과 결합):
