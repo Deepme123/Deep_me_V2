@@ -10,6 +10,7 @@ import logging
 import os
 import random
 import time
+import weakref
 from contextlib import suppress
 
 from sqlalchemy.exc import IntegrityError
@@ -21,6 +22,7 @@ from app.backend.schemas.emotion import (
     EmotionMessageRequest,
     EmotionMessageResponse,
     EmotionCloseRequest,
+    EmotionCloseResponse,
     TaskRecommendRequest,
     TaskRecommendResponse,
 )
@@ -59,6 +61,7 @@ from app.backend.services.ws_protocol import (
     decode_user_id_from_token as protocol_decode_user_id_from_token,
     extract_bearer_token as protocol_extract_bearer_token,
     extract_cookie_token as protocol_extract_cookie_token,
+    extract_resume_session_id as protocol_extract_resume_session_id,
     extract_token_fallback as protocol_extract_token_fallback,
     ws_recv_safe as protocol_ws_recv_safe,
 )
@@ -66,6 +69,7 @@ from app.backend.services.ws_post_actions import (
     enter_close_cooldown as post_action_enter_close_cooldown,
     finalize_close as post_action_finalize_close,
     generate_analysis_card_async as post_action_generate_analysis_card_async,
+    load_latest_analysis_card_async as post_action_load_latest_analysis_card_async,
     recommend_tasks_async as post_action_recommend_tasks_async,
 )
 from app.backend.services.ws_session_service import (
@@ -76,6 +80,8 @@ from app.backend.services.ws_session_service import (
     load_flow_state as session_load_flow_state,
     save_flow_state as session_save_flow_state,
     create_emotion_session as session_create_emotion_session,
+    find_resumable_session as session_find_resumable_session,
+    is_session_ended as session_is_session_ended,
     prepare_message_context as session_prepare_message_context,
     with_db as session_with_db,
 )
@@ -189,6 +195,22 @@ class SendBackpressure(Exception):
 # 직접 오버라이드하는 지점이라 그대로 자유 함수 호출 형태로 남겨뒀다.
 
 
+# 세션별 턴 잠금. 재연결로 같은 세션에 핸들러가 둘 붙을 수 있다 — 이전 핸들러는 소켓이 죽어도 진행 중인 턴(LLM
+# 응답·커밋·종료)을 끝까지 돈다. 두 턴이 겹치면 같은 step_order를 계산해 커밋이 충돌하거나, 이전 턴이 세션을 닫은 뒤
+# 새 연결이 끝난 세션에 말을 쌓는다. 한 세션의 턴은 한 번에 하나만 돌게 한다. 프로세스 안 잠금이라 서버가 프로세스
+# 하나로 돈다는 전제에 기댄다(render.yaml startCommand에 --workers 없음. Render 대시보드의 Start Command·
+# WEB_CONCURRENCY가 이와 다르면 재연결이 다른 프로세스로 가 잠금이 듣지 않는다). 잠금을 쥔 핸들러가 없으면 항목은 사라진다.
+_session_turn_locks: "weakref.WeakValueDictionary[UUID, asyncio.Lock]" = weakref.WeakValueDictionary()
+
+
+def _session_turn_lock(session_id: UUID) -> asyncio.Lock:
+    lock = _session_turn_locks.get(session_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _session_turn_locks[session_id] = lock
+    return lock
+
+
 class _EmotionWSHandler:
     def __init__(self, websocket: WebSocket) -> None:
         self.websocket = websocket
@@ -197,7 +219,8 @@ class _EmotionWSHandler:
         self.sys_fp: set[int] = set()
         self.shutdown = asyncio.Event()
         self.recommend_fuse_tripped = False
-        self.activity_fired = False
+        # None이면 액티비티를 이미 제안했는지 DB에서 확인한다(이어 붙인 세션). 새 세션은 제안한 적이 없다.
+        self.activity_fired: bool | None = False
         self.auth_user_id = None
         self.outbound: OutboundWSChannel | None = None
         self.send_task: asyncio.Task | None = None
@@ -260,6 +283,35 @@ class _EmotionWSHandler:
             session_id=self.session_id,
             turns=0,
         ).model_dump())
+
+    async def _resume_session_and_send_open_ok(self, uid, session_id: UUID) -> bool:
+        """재연결이면 기존 세션에 다시 붙고 open_ok만 보낸다(첫 인사 없음). 이을 수 없으면 False.
+
+        대화 이력·흐름 상태·종료 확인 상태는 모두 DB에서 읽으므로 세션 ID만 이으면 맥락이 이어진다.
+        """
+        found = await session_with_db(session_find_resumable_session, session_id, uid)
+        if found is None:
+            logger.info("WS resume rejected, opening new session | requested=%s", session_id)
+            return False
+        self.session_id, turns = found
+        self.activity_fired = None
+
+        system_prompt = get_system_prompt()
+        self.sys_fp = self.leak_guard.fingerprint(system_prompt)
+
+        await self.guard_send(EmotionOpenResponse(
+            type="open_ok",
+            session_id=self.session_id,
+            turns=turns,
+        ).model_dump())
+        # 이전 연결이 끝인사 턴을 돌고 있을 수 있다(세션 종료 → 분석 카드 생성까지 턴 잠금을 쥠). 그 턴이 끝난 뒤에
+        # 판단해야 생성 중인 카드를 '실패'로 보내지 않고, 아직 닫히기 전이어도 종료를 놓치지 않는다.
+        async with _session_turn_lock(self.session_id):
+            if await self._session_ended():
+                # 그 종료·분석 카드는 죽은 소켓으로 갔으므로 다시 보내고 연결을 닫는다(정상 종료와 같은 수명).
+                await self._replay_close()
+                await self.close_ws()
+        return True
 
     async def enter_close_cooldown(self, *, send_ack: bool) -> bool:
         return await post_action_enter_close_cooldown(
@@ -395,6 +447,45 @@ class _EmotionWSHandler:
             await self.guard_send({"type": "error", "message": "message_too_large"})
             return False
         logger.info("WS recv user | %s", mask_preview(user_text, 100))
+
+        async with _session_turn_lock(self.session_id):
+            # 기다리는 동안 이전 연결의 끝인사 턴이 세션을 닫았을 수 있다.
+            if await self._session_ended():
+                await self._replay_close()
+                return True
+            return await self._run_turn(user_text)
+
+    async def _session_ended(self) -> bool:
+        try:
+            return await session_with_db(session_is_session_ended, self.session_id)
+        except Exception as e:
+            logger.warning("WS session ended check failed | %s", safe_str(e))
+            return False
+
+    async def _replay_close(self) -> None:
+        """이전 연결이 이미 닫은 세션: 그 연결이 죽은 소켓으로 보낸 종료·분석 카드를 이 연결로 다시 보낸다."""
+        logger.info("WS turn on closed session, replaying close | session_id=%s", self.session_id)
+        await self.flush_outbound_messages()
+        await streaming_ws_send_safe(
+            self.websocket, EmotionCloseResponse(type="close_ok").model_dump(), logger=logger
+        )
+        try:
+            card = await post_action_load_latest_analysis_card_async(self.session_id)
+        except Exception as e:
+            logger.warning("WS replay close card load failed | %s", safe_str(e))
+            card = None
+        if card is None:
+            message = {
+                "type": "analysis_card_failed",
+                "session_id": self.session_id,
+                "message": "analysis_card_generation_failed",
+            }
+        else:
+            message = {"type": "analysis_card_ready", "session_id": self.session_id, "card": card}
+        await streaming_ws_send_safe(self.websocket, message, logger=logger)
+
+    async def _run_turn(self, user_text: str) -> bool:
+        """사용자 말 한 턴(노아 답 생성·저장, 필요하면 종료). 세션 턴 잠금 안에서만 부른다."""
 
         try:
             prep = await session_with_db(
@@ -693,6 +784,13 @@ class _EmotionWSHandler:
                 logger.warning("bootstrap: user not found | user_id=%s", uid)
                 await self.websocket.close(code=4401, reason="user_not_found")
                 return False
+
+            # 앱은 백그라운드 복귀·연결 끊김 뒤 다시 연결할 때 기존 세션 ID를 쿼리로 보낸다. 새로 만들면
+            # 화면에 남은 대화 뒤에 첫 인사가 다시 나오고, 노아는 이전 대화를 모른다.
+            resume_id = protocol_extract_resume_session_id(self.websocket)
+            if resume_id and await self._resume_session_and_send_open_ok(uid, resume_id):
+                logger.info("WS resumed | session_id=%s user_id=%s", self.session_id, uid)
+                return True
 
             await self._create_session_and_send_open_ok(uid)
 

@@ -90,6 +90,30 @@ async def generate_analysis_card_async(session_id: UUID) -> dict:
     return await asyncio.to_thread(_work)
 
 
+async def load_latest_analysis_card_async(session_id: UUID) -> dict | None:
+    """세션의 가장 최근 분석 카드(내용 있는 것). 없으면 None."""
+    def _work() -> dict | None:
+        from sqlmodel import select
+
+        from app.analyze import models as m
+        from app.analyze import schemas as sc
+        from app.analyze.routers.cards import _card_has_meaningful_content
+
+        with session_scope() as db:
+            rows = db.exec(
+                select(m.AnalysisCard)
+                .where(m.AnalysisCard.session_id == session_id)
+                .order_by(m.AnalysisCard.created_at.desc())
+            ).all()
+            for row in rows:
+                if _card_has_meaningful_content(row):
+                    card = sc.CardOut.model_validate(row, from_attributes=True)
+                    return jsonable_encoder(card, exclude_none=True)
+        return None
+
+    return await asyncio.to_thread(_work)
+
+
 async def finalize_close(
     *,
     session_id: UUID | None,
