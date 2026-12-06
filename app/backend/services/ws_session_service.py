@@ -40,6 +40,35 @@ def create_emotion_session(db: Session, user_id: UUID | None) -> EmotionSession:
     return session
 
 
+def find_resumable_session(db: Session, session_id: UUID, user_id: UUID) -> tuple[UUID, int] | None:
+    """재연결로 이어 붙일 세션: (세션 ID, 사용자 턴 수).
+
+    이 사용자의 세션이고 사용자가 한 번 이상 말했을 때만 돌려준다. 아니면 None(새 세션을 연다).
+    끝난 세션도 돌려준다 — 끊긴 사이 이전 연결의 끝인사 턴이 세션을 닫았으면, 새 세션 대신 그 종료를 다시 보내야
+    화면에 남은 대화 뒤에 첫 인사가 붙지 않는다(종료 여부는 핸들러가 턴 잠금 안에서 다시 본다).
+    """
+    session = db.get(EmotionSession, session_id)
+    if session is None or session.user_id != user_id:
+        return None
+    turns = len(
+        db.exec(
+            select(EmotionStep.step_id)
+            .where(EmotionStep.session_id == session_id)
+            .where(EmotionStep.step_type == "user")
+        ).all()
+    )
+    # 사용자가 한 번도 말하지 않은 세션은 잇지 않는다. 첫 인사가 오기 전에 끊겼다면 화면에는 인사가 없는데 이으면
+    # 인사 없는 빈 대화가 되고, 노아 이력에는 사용자가 못 본 인사가 남는다. 새 세션과 인사가 낫다.
+    if turns == 0:
+        return None
+    return session.session_id, turns
+
+
+def is_session_ended(db: Session, session_id: UUID) -> bool:
+    session = db.get(EmotionSession, session_id)
+    return session is not None and session.ended_at is not None
+
+
 def prepare_message_context(
     db: Session,
     session_id: UUID,
