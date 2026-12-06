@@ -50,6 +50,17 @@ def extract_token_fallback(websocket: WebSocket) -> str | None:
     return None
 
 
+def extract_resume_session_id(websocket: WebSocket) -> UUID | None:
+    """재연결할 때 앱이 쿼리로 보내는 기존 세션 ID. 없거나 UUID가 아니면 None(새 세션)."""
+    raw = websocket.query_params.get("session_id") if websocket.query_params else None
+    if not raw:
+        return None
+    try:
+        return UUID(raw)
+    except ValueError:
+        return None
+
+
 def extract_cookie_token(websocket: WebSocket) -> str | None:
     cookies = getattr(websocket, "cookies", None) or {}
     return cookies.get("access_token")
