@@ -224,6 +224,9 @@ Client                              Server
   │<─ pong ────────────────────────  │
 ```
 
+재연결 때 앱이 쿼리 `session_id`로 기존 세션을 보내면, 본인의 사용자 턴 1개 이상인 세션에 다시 붙어 `open_ok`만 보내고
+인사는 생략합니다. 이전 연결이 그 사이 세션을 닫았으면 `close_ok`와 분석 카드를 다시 보냅니다(자세한 규칙은 `API.md`의 "재연결").
+
 **핵심 변경점 (과거 문서 대비)**
 
 1. `MSG_OPEN`은 이제 클라이언트가 보낼 필요가 없습니다 — 재전송해도 이미 열린
@@ -362,6 +365,7 @@ async for chunk in provider.stream_chat(messages, ...):
     │
     ▼
 서버가 세션 자동 생성 → 오프닝 인사 메시지 자동 전송 (GreetingMessageStat 카운터 갱신)
+(재연결로 쿼리 session_id가 오면 기존 세션에 다시 붙고 인사 생략)
     │
     ▼
 [사용자 입력] → EmotionStep(user) DB 저장

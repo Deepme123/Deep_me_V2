@@ -136,6 +136,7 @@ tests/
 │   ├── test_emotion_ws_auth.py              # WS 인증
 │   ├── test_emotion_ws_close_flow.py        # WS 종료 흐름
 │   ├── test_emotion_ws_opening_greeting.py  # WS 연결 직후 자동 인사 메시지
+│   ├── test_emotion_ws_resume.py            # WS 재연결 시 기존 세션 이어 붙이기·턴 잠금·종료 재전송
 │   ├── test_greeting_service.py             # 인사 문구 선택 로직 (power-of-two-choices)
 │   ├── test_health_llm.py                   # LLM 헬스체크
 │   ├── test_llm_service.py                  # LLM 서비스

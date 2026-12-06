@@ -144,3 +144,71 @@ class TestHttpFailureLogsHideSecretUrls:
         assert "SECRET_HOOK_KEY" not in _app_log_text(caplog)
         assert any(r.levelname == "ERROR" and r.args == (500,) for r in caplog.records)
         assert sent  # 배포 실패 알림 자체는 그대로 나간다
+
+
+class TestDocsOnlyPushSkipsDeploy:
+    """문서만 바뀐 push는 Render 배포를 시작하지 않는다(재배포가 무료 인스턴스를 재시작해 연결을 끊음)."""
+
+    @pytest.mark.parametrize(
+        "commits, expected",
+        [
+            ([{"added": ["docs/a.md"], "modified": ["README.md"], "removed": []}], True),
+            ([{"modified": ["docs/handover/API.md"]}, {"removed": ["RUN.md"]}], True),
+            ([{"modified": ["docs/API.md", "app/main.py"]}], False),
+            ([{"modified": ["docs/API.md"]}, {"added": ["requirements.txt"]}], False),
+            ([{"added": [], "modified": [], "removed": []}], False),  # 파일 정보 없음 → 배포
+            ([], False),
+            (None, False),
+            ([{"modified": ["docs/a.md"]}] * 2047, True),
+            ([{"modified": ["docs/a.md"]}] * 2048, False),  # 상한이면 잘렸을 수 있음 → 배포
+            ([{"modified": ["app/backend/resources/prompt.md"]}], False),  # 루트 밖 .md는 리소스일 수 있음
+        ],
+    )
+    def test_is_docs_only_push(self, commits, expected):
+        from app.backend.routers.deploy_webhook import is_docs_only_push
+
+        assert is_docs_only_push(commits) is expected
+
+    @pytest.mark.parametrize("flag", ["forced", "created"])
+    def test_force_push_or_new_branch_deploys(self, flag):
+        # force push로 버린 코드 커밋은 commits에 없으므로 문서 커밋만 보여도 배포한다.
+        from app.backend.routers.deploy_webhook import is_docs_only_push
+
+        assert is_docs_only_push([{"modified": ["README.md"]}], **{flag: True}) is False
+
+    @staticmethod
+    def _run(monkeypatch, commits, **extra):
+        from app.backend.routers import deploy_webhook
+
+        triggered = []
+
+        def _client(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(lambda request: triggered.append(request) or httpx.Response(200))
+            return real_client(*args, **kwargs)
+
+        real_client = httpx.AsyncClient
+        monkeypatch.setattr(deploy_webhook.httpx, "AsyncClient", _client)
+
+        async def _fake_send(payload, url):
+            return None
+
+        monkeypatch.setattr(deploy_webhook, "_send_discord", _fake_send)
+        monkeypatch.setattr(deploy_webhook, "_signature_required_and_valid", lambda *_a: True)
+        monkeypatch.setitem(deploy_webhook.ENV_CONFIGS["test"], "deploy_hook", "https://api.render.com/deploy/srv-x?key=k")
+        payload = {
+            "ref": "refs/heads/develop",
+            "head_commit": {"id": "abcdef1234", "message": "msg", "author": {"name": "me"}},
+            "commits": commits,
+            **extra,
+        }
+        asyncio.run(deploy_webhook._run_pipeline(payload, "sig", b"{}"))
+        return triggered
+
+    def test_docs_only_push_does_not_trigger_render(self, monkeypatch):
+        assert self._run(monkeypatch, [{"modified": ["docs/handover/API.md"]}]) == []
+
+    def test_code_push_triggers_render(self, monkeypatch):
+        assert len(self._run(monkeypatch, [{"modified": ["app/main.py"]}])) == 1
+
+    def test_docs_only_force_push_triggers_render(self, monkeypatch):
+        assert len(self._run(monkeypatch, [{"modified": ["README.md"]}], forced=True)) == 1
