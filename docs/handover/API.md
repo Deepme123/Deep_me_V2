@@ -195,6 +195,24 @@ WebSocket 연결 주소: `ws://localhost:8000/ws/emotion`
    두 후보를 무작위로 뽑아 선택 횟수가 적은 쪽을 고르는 방식(power-of-two-choices)으로
    선택하며, `GreetingMessageStat` 테이블에 선택 횟수를 누적합니다.
 
+#### 재연결: 쿼리 `session_id`로 기존 세션 이어 붙이기
+
+앱은 백그라운드 복귀·연결 끊김 뒤 다시 연결할 때 쿼리 `session_id`에 기존 세션을 보냅니다
+(`/ws/emotion?user_id=…&session_id=<uuid>`). 그 세션이 **인증된 사용자 본인의 것이고 사용자 턴이 1개 이상**이면
+(`ws_session_service.find_resumable_session`) 서버는 새 세션을 만들지 않고:
+1. 같은 `session_id`로 `open_ok`를 보내고(`turns` = 사용자 턴 수), **인사는 보내지 않습니다**.
+   대화 이력·흐름 상태·종료 확인 상태는 DB에서 읽으므로 맥락이 이어집니다.
+2. 세션 턴 잠금(프로세스 안 `asyncio.Lock`, 세션별)을 잡은 뒤 세션이 끝났는지 봅니다. 이전 연결의 끝인사 턴이
+   그 사이 세션을 닫았으면 `close_ok`와 저장된 분석 카드(`analysis_card_ready`, 없으면 `analysis_card_failed`)를
+   이 연결로 다시 보내고 연결을 닫습니다. 이어 붙인 뒤 사용자 메시지를 처리할 때도 잠금을 잡은 뒤 같은 확인을 하고,
+   끝났으면 같은 두 메시지를 다시 보냅니다(이 경로는 연결을 닫지 않음).
+
+남의 세션, 없는 ID, UUID가 아닌 값, 사용자 턴이 0인 세션(첫 인사 전에 끊김)은 무시하고, 앞의 "연결 직후 자동 동작"처럼
+새 세션을 열고 인사를 보냅니다.
+한 세션의 턴은 한 번에 하나만 돕니다(이전 연결이 아직 처리 중인 턴과 새 연결의 턴이 겹쳐 `step_order`가 충돌하지 않게).
+잠금은 서버가 프로세스 하나로 돈다는 전제에 기댑니다. `render.yaml` startCommand에는 `--workers`가 없지만, Render 대시보드의
+Start Command나 `WEB_CONCURRENCY`로 워커를 늘리면 재연결이 다른 프로세스로 가 잠금이 듣지 않으므로 그때는 DB 기반 잠금으로 바꿔야 합니다.
+
 ---
 
 ### 클라이언트 → 서버 메시지

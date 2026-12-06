@@ -192,9 +192,11 @@ WebSocket 연결 주소: `ws://localhost:8000/ws/emotion`
 {
   "type": "open_ok",
   "session_id": "uuid",
-  "step_count": 4
+  "turns": 0
 }
 ```
+
+`turns`는 새 세션이면 0이고, 재연결로 기존 세션에 이어 붙이면 그 세션의 사용자 턴 수입니다.
 
 #### 스트리밍 응답 청크
 
