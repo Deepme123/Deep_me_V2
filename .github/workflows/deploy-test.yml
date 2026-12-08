@@ -1,0 +1,74 @@
+name: Deploy test (Oracle)
+
+# develop을 Oracle 테스트 서버(api-test.deepme.site)에 배포한다. 설정은 deploy/oracle-test/README.md.
+on:
+  push:
+    branches: [develop]
+    # 문서만 바뀐 push는 배포하지 않는다(/webhook/github의 is_docs_only_push와 같은 기준).
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+  workflow_dispatch:
+
+# 배포가 겹치지 않게 하되, 마이그레이션 도중 끊기지 않도록 진행 중인 배포는 취소하지 않는다.
+concurrency:
+  group: deploy-test
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HOST: api-test.deepme.site
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL_TEST }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: deploy/oracle-test
+
+      - name: Deploy over SSH
+        id: deploy
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.ORACLE_TEST_SSH_KEY }}
+        run: |
+          if [ -z "$SSH_KEY" ]; then echo "ORACLE_TEST_SSH_KEY secret이 없습니다"; exit 1; fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          # 서버가 강제 명령으로 deploy.sh만 실행하므로 보낼 명령은 없다.
+          # 실패해도 배포한 커밋을 알림에 싣도록 종료 코드는 ssh 것을 따로 잡아 마지막에 돌려준다.
+          set +e
+          ssh -T -i ~/.ssh/deploy_key \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=deploy/oracle-test/known_hosts \
+            "deploy@$HOST" | tee deploy.log
+          status=${PIPESTATUS[0]}
+          set -e
+          sha=$(sed -n 's/^DEPLOYED_SHA=\([0-9a-f]\{40\}\)$/\1/p' deploy.log | tail -1)
+          echo "sha=${sha:0:7}" >> "$GITHUB_OUTPUT"
+          exit "$status"
+
+      - name: Notify Discord
+        if: always() && env.DISCORD_WEBHOOK_URL != ''
+        # 알림이 실패해도 배포 결과는 바꾸지 않는다.
+        continue-on-error: true
+        env:
+          RESULT: ${{ job.status }}
+          DEPLOYED_SHA: ${{ steps.deploy.outputs.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$RESULT" in
+            success) title="테스트 서버(Oracle) 배포 성공"; color=5763719 ;;
+            *) title="테스트 서버(Oracle) 배포 실패 ($RESULT)"; color=15548997 ;;
+          esac
+          jq -n --arg title "$title" --argjson color "$color" \
+            --arg commit "${DEPLOYED_SHA:-확인 못 함}" --arg url "$RUN_URL" \
+            '{embeds: [{title: $title, color: $color, url: $url,
+              fields: [{name: "커밋", value: $commit, inline: true}, {name: "브랜치", value: "develop", inline: true}]}]}' \
+            | curl -fsS -H "Content-Type: application/json" -d @- "$DISCORD_WEBHOOK_URL" >/dev/null

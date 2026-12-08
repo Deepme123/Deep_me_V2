@@ -18,21 +18,39 @@ ENV_PROD = "운영 서버"
 ENV_TEST = "테스트 서버"
 ENV_LOCAL = "local"
 
+# Render 밖(Oracle VM 등)에 띄운 서버는 RENDER_*가 없으므로 DEPLOY_ENV로 직접 밝힌다.
+# 값이 있으면 Render 판별보다 우선한다. 그 밖의 값은 없는 것으로 본다.
+_DEPLOY_ENV_TEST = "test"
+_DEPLOY_ENV_PROD = "prod"
+
+
+def _deploy_env() -> str:
+    value = os.getenv("DEPLOY_ENV", "").strip().lower()
+    return value if value in (_DEPLOY_ENV_TEST, _DEPLOY_ENV_PROD) else ""
+
 
 def is_local_runtime() -> bool:
     return os.getenv("APP_ENV", "production").lower() in _LOCAL_APP_ENVS
 
 
 def is_test_runtime() -> bool:
+    if is_local_runtime():
+        return True
+    deploy_env = _deploy_env()
+    if deploy_env:
+        # 운영이라고 밝힌 서버는 Render 서비스 이름이 무엇이든 테스트로 보지 않는다.
+        return deploy_env == _DEPLOY_ENV_TEST
     return (
-        is_local_runtime()
-        or os.getenv("RENDER_SERVICE_ID", "") in _TEST_RENDER_SERVICE_IDS
+        os.getenv("RENDER_SERVICE_ID", "") in _TEST_RENDER_SERVICE_IDS
         or os.getenv("RENDER_SERVICE_NAME", "") in _TEST_RENDER_SERVICE_NAMES
     )
 
 
 def runtime_env_label() -> str:
     """알림에 붙일 실행 환경 이름. 알 수 없는 Render 서비스는 서비스 이름을 그대로 쓴다."""
+    deploy_env = _deploy_env()
+    if deploy_env:
+        return ENV_TEST if deploy_env == _DEPLOY_ENV_TEST else ENV_PROD
     service_id = os.getenv("RENDER_SERVICE_ID", "")
     service_name = os.getenv("RENDER_SERVICE_NAME", "")
     # 서비스 ID는 바뀌지 않으므로 먼저 보고, 모르는 ID일 때만 이름을 본다.

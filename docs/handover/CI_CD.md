@@ -84,6 +84,17 @@ pull_request 이벤트는 배포와 무관하게 "무엇이 merge됐는지" 기�
 | `RENDER_API_KEY_PROD` / `_TEST`, `RENDER_SERVICE_ID_PROD` / `_TEST` | 배포 상태 폴링용 (선택 — 없으면 트리거 성공만 확인) |
 | `DISCORD_WEBHOOK_URL_PROD` / `_TEST` | 배포/PR 알림을 받을 채널. `DISCORD_ERROR_WEBHOOK_URL`(에러 로그용)과는 별개 |
 
+### Oracle 테스트 서버 (`.github/workflows/deploy-test.yml`)
+
+테스트 서버를 Oracle Cloud VM(`https://api-test.deepme.site`)으로 옮기면서, `develop` 배포는 GitHub Actions가 맡습니다.
+`develop` push(문서만 바꾼 push 제외)와 수동 실행 때 SSH로 VM에 들어가 `deploy/oracle-test/deploy.sh`를 실행합니다:
+코드 갱신(`origin/develop`) → `pip install` → `alembic upgrade head` → `systemctl restart deepme-test` → `/health/db` 확인.
+
+- 배포 키(레포 Secret `ORACLE_TEST_SSH_KEY`)는 VM 사용자 `deploy`로만 접속하고, 강제 명령으로 배포 스크립트 하나만 실행할 수 있습니다.
+- 결과는 Secret `DISCORD_WEBHOOK_URL_TEST`가 있으면 Discord로 알립니다.
+- Actions 로그는 공개되므로 서버 로그와 마이그레이션 출력을 싣지 않습니다. 실패 원인은 VM에서 `journalctl -u deepme-test-migrate`(마이그레이션)·`journalctl -u deepme-test`(앱)로 봅니다.
+- Render 테스트 서비스를 끄기 전까지는 위 `/webhook/github`의 `develop` → Render 배포도 함께 돕니다.
+
 ---
 
 ## 3. 배포 절차
