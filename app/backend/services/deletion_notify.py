@@ -20,6 +20,7 @@ from uuid import UUID
 
 import httpx
 
+from app.backend.core.runtime_env import runtime_env_label
 from app.backend.services.deploy_notify_utils import _handle_http_error
 
 logger = logging.getLogger(__name__)
@@ -34,8 +35,8 @@ def _webhook_url() -> str:
 
 
 def _env_label() -> str:
-    # Render가 서비스마다 자동으로 주입한다(운영 Deep_me_V2 / 테스트 Deep_me_test_server).
-    return os.getenv("RENDER_SERVICE_NAME", "local")
+    # 오류 알림과 같은 기준(DEPLOY_ENV → Render 서비스 ID/이름)으로 [운영 서버]·[테스트 서버]를 붙인다.
+    return runtime_env_label()
 
 
 def _fmt(dt: datetime) -> str:

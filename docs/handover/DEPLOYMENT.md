@@ -4,7 +4,8 @@
 
 ## 1. 배포 환경
 
-현재 **Render** 플랫폼을 사용합니다.
+현재 운영은 **Render**, 테스트는 **Oracle Cloud VM**(`https://api-test.deepme.site`)입니다.
+테스트 서버 구성·배포·VM 설정은 `deploy/oracle-test/README.md`를 봅니다(운영 DB와 분리된 자체 Postgres).
 
 | 항목 | 값 |
 |------|-----|
@@ -112,6 +113,7 @@ ACTIVITY_STEP_TYPE=activity_suggest   # 액티비티 제안 마커 스텝의 ste
 CANCEL_CLOSE_STEP_TYPE=              # cancel_close 마커 스텝의 step_type 값 (close_policy.py 기본값 사용)
 EMOTION_NO_AUTH_WEB_TEST=false     # true면 토큰 없이도 웹 테스트용 익명 유저로 처리 허용 (APP_ENV가 development/local일 때만 실제로 동작함. Render 테스트 서비스도 예외 없음. 아래 APP_ENV 참조)
 APP_ENV=production                 # development/local일 때만 EMOTION_NO_AUTH_WEB_TEST 우회가 활성화됨. 배포 환경에서는 절대 development/local로 두지 말 것
+DEPLOY_ENV=                        # Render 밖 서버의 배포 환경(test|prod). 값이 있으면 Render 서비스 ID/이름 판별보다 우선(runtime_env.py). Oracle 테스트 VM은 test
 WEB_TEST_USER_EMAIL=webtest@local  # 위 옵션 켰을 때 사용할 익명 유저 이메일
 WEB_TEST_USER_NAME=Web Test User
 LEAK_GUARD_NGRAM=20                # 시스템 프롬프트 유출 방지 필터의 n-gram 크기

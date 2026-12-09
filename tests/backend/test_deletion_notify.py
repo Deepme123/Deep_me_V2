@@ -77,6 +77,8 @@ def _fake_transport(monkeypatch):
     fake_threading = types.SimpleNamespace(Thread=_SyncThread, Lock=threading.Lock)
     monkeypatch.setattr(deletion_notify, "threading", fake_threading)
     monkeypatch.delenv("RENDER_SERVICE_NAME", raising=False)
+    monkeypatch.delenv("RENDER_SERVICE_ID", raising=False)
+    monkeypatch.delenv("DEPLOY_ENV", raising=False)
 
 
 def _payload_text(payload: dict) -> str:
@@ -114,6 +116,16 @@ class TestNotifyDeletionRequested:
         deletion_notify.notify_deletion_requested(uuid4(), [1], datetime(2026, 10, 3))
 
         assert "[deep-me-v2-test]" in _payload_text(_FakeClient.sent[0][1])
+
+    def test_env_label_uses_deploy_env(self, monkeypatch):
+        # Render 밖(Oracle VM) 테스트 서버는 RENDER_SERVICE_NAME 없이 DEPLOY_ENV로 밝힌다.
+        monkeypatch.setenv("DISCORD_DELETION_WEBHOOK_URL", WEBHOOK_URL)
+        monkeypatch.delenv("RENDER_SERVICE_NAME", raising=False)
+        monkeypatch.setenv("DEPLOY_ENV", "test")
+
+        deletion_notify.notify_deletion_requested(uuid4(), [1], datetime(2026, 10, 3))
+
+        assert "[테스트 서버]" in _payload_text(_FakeClient.sent[0][1])
 
     def test_skips_when_webhook_url_unset(self, monkeypatch):
         monkeypatch.delenv("DISCORD_DELETION_WEBHOOK_URL", raising=False)

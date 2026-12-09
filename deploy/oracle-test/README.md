@@ -1,0 +1,100 @@
+# Oracle 테스트 서버 배포
+
+`develop` push(문서만 바꾼 push 제외) 때 `.github/workflows/deploy-test.yml`이 VM에 SSH로 들어가 `deploy.sh`를 실행한다.
+수동 실행(Actions → Deploy test (Oracle) → Run workflow)은 이 워크플로가 기본 브랜치(`main`)에 들어간 뒤부터 버튼이 보인다.
+어느 브랜치에서 실행하든 배포하는 것은 `origin/develop`이고, 알림의 커밋은 VM이 실제로 배포한 커밋이다.
+
+| 항목 | 값 |
+|---|---|
+| 주소 | `https://api-test.deepme.site` (Caddy → `127.0.0.1:8000`) |
+| VM | Oracle Cloud 도쿄, `VM.Standard.E2.1.Micro`(1GB, 스왑 2GB), Ubuntu 24.04 |
+| 앱 | `/opt/deepme/app`(`develop`), venv `/opt/deepme/venv`(Python 3.11), 사용자 `deepme` |
+| 실행 | systemd `deepme-test`(uvicorn), 환경변수 `/etc/deepme/test.env`(`root:deepme` 640, `DEPLOY_ENV=test`·`APP_ENV=production` 포함) |
+| DB | 같은 VM의 Postgres 16, DB·롤 `deepme_test`(운영 DB와 분리), 조회 전용 롤 `deepme_readonly` |
+
+## 배포 키
+
+- CI의 키는 VM 사용자 `deploy`로만 접속하고, `authorized_keys`의 강제 명령 때문에 `deploy.sh` 외에는 아무것도 실행할 수 없다.
+- 레포 Secrets: `ORACLE_TEST_SSH_KEY`(그 키의 개인 키). 선택: `DISCORD_WEBHOOK_URL_TEST`(배포 결과 알림).
+- VM 호스트 키는 `known_hosts`에 고정했다. VM을 다시 만들면 `ssh-keyscan -t ed25519 api-test.deepme.site`로 갱신한다.
+
+## VM 설정(한 번)
+
+```bash
+# 배포 스크립트 설치(이 파일을 바꿀 때마다 다시 설치)
+sudo install -m 755 -o root -g root deploy.sh /usr/local/sbin/deepme-test-deploy
+
+# 배포 전용 사용자와 sudo 권한(이 스크립트 하나만, 인자 없이)
+sudo useradd --create-home --shell /bin/sh deploy
+echo 'deploy ALL=(root) NOPASSWD: /usr/local/sbin/deepme-test-deploy ""' | sudo tee /etc/sudoers.d/deepme-test-deploy
+sudo chmod 440 /etc/sudoers.d/deepme-test-deploy && sudo visudo -c
+
+# 배포 키: 강제 명령 + 포워딩 등 금지. root 소유라 deploy 사용자가 강제 명령을 고칠 수 없다
+sudo install -d -m 755 -o root -g root /home/deploy/.ssh
+echo 'restrict,command="sudo /usr/local/sbin/deepme-test-deploy" ssh-ed25519 AAAA... deepme-test-deploy' \
+  | sudo tee /home/deploy/.ssh/authorized_keys
+sudo chown root:root /home/deploy/.ssh/authorized_keys && sudo chmod 644 /home/deploy/.ssh/authorized_keys
+```
+
+## VM 접속·DB 확인
+
+사람마다 자기 SSH 키를 VM의 `ubuntu` 사용자에 등록해 쓴다. 키를 복사해 돌리지 않으므로, 한 사람·PC만 끊을 때 그 키 한 줄을 지우면 된다.
+`ubuntu`는 sudo 권한이 있는 관리자 계정이다.
+
+### 키 등록
+
+1. 접속할 PC에서 키를 만들고 공개 키와 지문을 출력한다.
+   ```bash
+   # Mac
+   ssh-keygen -t ed25519 -f ~/.ssh/deepme_oci -C "이름-pc"
+   cat ~/.ssh/deepme_oci.pub && ssh-keygen -lf ~/.ssh/deepme_oci.pub
+   # Windows(PowerShell)
+   mkdir $HOME\.ssh -Force | Out-Null
+   ssh-keygen -t ed25519 -f $HOME\.ssh\deepme_oci -C "이름-pc"
+   type $HOME\.ssh\deepme_oci.pub; ssh-keygen -lf $HOME\.ssh\deepme_oci.pub
+   ```
+2. **공개 키 한 줄**(`ssh-ed25519 AAAA… 이름-pc`)을 이미 접속 가능한 사람에게 보낸다. 지문(`SHA256:…`)은 키가 바뀌지 않았는지 대조용으로 따로 알려 준다. 개인 키(`.pub` 없는 파일)는 그 PC 밖으로 보내지 않는다.
+3. 등록하는 사람은 VM에서 `~/.ssh/authorized_keys`에 한 줄 추가하고, `ssh-keygen -lf ~/.ssh/authorized_keys`로 지문이 요청자가 알려 준 값과 같은지 확인한다.
+4. 끊을 때는 같은 파일에서 그 줄을 지운다.
+
+### SSH 접속
+
+```bash
+ssh -i ~/.ssh/deepme_oci ubuntu@api-test.deepme.site
+```
+
+### DB 보기 (DBeaver)
+
+DB는 VM 안에서만 열려 있어(인터넷에 5432를 열지 않음) SSH 터널로 접속한다.
+
+| 탭 | 항목 | 값 |
+|---|---|---|
+| Main | Host / Port | `127.0.0.1` / `5432` (VM 안에서 본 주소) |
+| Main | Database / Username | `deepme_test` / `deepme_readonly`(조회 전용) |
+| Main | Password | `ssh -i ~/.ssh/deepme_oci ubuntu@api-test.deepme.site 'sudo cat /etc/deepme/db_readonly_password'` 출력값 |
+| SSH | Use SSH Tunnel | **체크** |
+| SSH | Host / Port / User | `api-test.deepme.site` / `22` / `ubuntu` |
+| SSH | Authentication / Private key | Public Key / 그 PC의 키 절대 경로(`/Users/<이름>/.ssh/deepme_oci`, Windows `C:\Users\<이름>\.ssh\deepme_oci`. `.pub` 아님) |
+
+- `FATAL: role "deepme_readonly" does not exist`가 나면 SSH 터널이 꺼져 있어 자기 PC의 Postgres에 붙은 것이다.
+- Mac 파일 선택 창은 `.ssh`(숨김 폴더)를 보여 주지 않는다. `Cmd + Shift + .`로 숨김 파일을 보이게 하거나 경로를 직접 입력한다.
+- `deepme_readonly`는 조회만 된다(읽기 전용 트랜잭션 + SELECT 권한만. 마이그레이션(`deepme_test`)이 만드는 새 테이블도 자동으로 조회 가능).
+  고쳐야 할 때는 VM에서 앱 계정(`deepme_test`, 비밀번호 `/etc/deepme/db_password`)으로 한다.
+- 조회도 트랜잭션이 끝날 때까지 테이블 잠금을 잡는다. 트랜잭션을 연 채 두면 배포 마이그레이션과 앱이 함께 멈추므로 DBeaver는 자동 커밋(기본값)으로 쓴다.
+  안전장치로 이 계정은 트랜잭션 안에서 쿼리 없이 5분이 지나면 세션이 끊기고, 쿼리 하나는 60초를 넘기면 중단된다.
+- 테스터의 이메일과 대화 원문이 들어 있으니 화면 공유·캡처에 주의한다.
+
+터미널로 바로 볼 때(Windows PowerShell은 줄바꿈 `\` 없이 한 줄로):
+
+```bash
+ssh -t -i ~/.ssh/deepme_oci ubuntu@api-test.deepme.site \
+  'PGPASSWORD=$(sudo cat /etc/deepme/db_readonly_password) psql -h 127.0.0.1 -U deepme_readonly -d deepme_test'
+# \dt 테이블 목록, SELECT count(*) FROM "user"; (user는 예약어라 따옴표), \q 종료
+```
+
+## 실패했을 때
+
+Actions 로그는 공개되므로 서버 로그와 마이그레이션 출력을 싣지 않는다. VM에서 본다:
+`journalctl -u deepme-test-migrate`(마이그레이션), `journalctl -u deepme-test -n 100`(앱).
+잡이 시간 초과·취소로 SSH가 끊기면 원격 스크립트가 중간에 멈출 수 있으니, 그때는 VM에서 상태를 확인하고 다시 실행한다.
+마이그레이션이 실패하면 재시작 전에 멈추므로 이전 프로세스가 계속 떠 있다.
