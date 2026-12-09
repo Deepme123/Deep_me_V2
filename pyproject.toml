@@ -1,0 +1,9 @@
+[tool.ruff]
+target-version = "py311"
+extend-exclude = ["alembic/versions"]
+
+[tool.ruff.lint]
+# 오류 규칙(E4·E7·E9·F)에 FastAPI 권장 패턴(FAST), async 안의 블로킹 호출(ASYNC), 시간대 없는 utcnow(DTZ003)를 더한다.
+select = ["E4", "E7", "E9", "F", "FAST", "ASYNC", "DTZ003"]
+# ASYNC109: trio·anyio 취소 범위를 권하는 규칙이라 asyncio.wait_for에 넘기는 timeout 인자와 맞지 않는다.
+ignore = ["ASYNC109"]
