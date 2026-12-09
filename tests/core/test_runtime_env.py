@@ -1,5 +1,6 @@
 import pytest
 
+from app.backend.core import runtime_env
 from app.backend.core.runtime_env import is_local_runtime, is_test_runtime, runtime_env_label
 
 TEST_SERVICE_ID = "srv-d9j0musm0tmc73a7ntv0"
@@ -111,3 +112,22 @@ def test_deploy_env_prod_wins_over_test_service_id(monkeypatch):
 
     assert is_test_runtime() is False
     assert runtime_env_label() == "운영 서버"
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({"APP_ENV": "development"}, True),  # 로컬
+        ({"DEPLOY_ENV": "test"}, True),  # Oracle 테스트 서버
+        ({"RENDER_SERVICE_NAME": "Deep_me_test_server"}, True),  # Render 테스트 서버
+        ({"RENDER_SERVICE_ID": "srv-d267fau3jp1c73cmcr1g"}, False),  # Render 운영
+        ({"DEPLOY_ENV": "prod"}, False),
+        ({}, False),  # 아무 표시 없는 배포 환경은 운영으로 본다
+    ],
+)
+def test_api_docs_enabled_only_on_local_and_test(monkeypatch, env, expected):
+    for key in ("APP_ENV", "DEPLOY_ENV", "RENDER_SERVICE_ID", "RENDER_SERVICE_NAME"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    assert runtime_env.api_docs_enabled() is expected
