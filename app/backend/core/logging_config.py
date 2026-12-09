@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -20,6 +21,142 @@ _ERROR_NOTIFY_THROTTLE_SEC = 30
 # 상위 로거 "uvicorn"이 propagate=False라 루트 로거에 닿지 않는다. 그래서 따로 붙인다.
 _UVICORN_ERROR_LOGGER = "uvicorn.error"
 _URL_LOGGING_LIBRARIES = ("httpx", "httpcore")
+# uvicorn은 요청 경로를 쿼리째 남긴다. 웹은 감정대화 WebSocket에 JWT를 쿼리로 붙인다(ws_protocol의 토큰 쿼리 이름).
+_REQUEST_LOGGERS = ("uvicorn.error", "uvicorn.access")
+_SECRET_QUERY_RE = re.compile(r"([?&](?:token|access_token|auth_token)=)[^&\s\"]*", re.IGNORECASE)
+
+
+def redact_query_secrets(text: str) -> str:
+    """경로·URL 문자열에서 토큰 쿼리 값을 가린다."""
+    return _SECRET_QUERY_RE.sub(r"\1<redacted>", text)
+
+
+class SecretQueryFilter(logging.Filter):
+    """uvicorn 요청 로그(`"WebSocket /ws/emotion?…&token=…"`)의 토큰 쿼리 값을 가린다."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = redact_query_secrets(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(redact_query_secrets(a) if isinstance(a, str) else a for a in record.args)
+        return True
+
+
+def _sensitive_exception_types() -> tuple[type[BaseException], ...]:
+    types_: list[type[BaseException]] = []
+    try:
+        import pydantic
+
+        types_.append(pydantic.ValidationError)  # input_value에 LLM 출력(카드 quote는 사용자 말 인용)
+    except ImportError:  # pragma: no cover
+        pass
+    try:
+        from fastapi.exceptions import ValidationException as FastAPIValidationException
+
+        types_.append(FastAPIValidationException)  # 응답 검증 오류의 input에 응답 원문(대화·카드)
+    except ImportError:  # pragma: no cover
+        pass
+    try:
+        import sqlalchemy.exc as sa_exc
+
+        types_.append(sa_exc.StatementError)  # [SQL]·[parameters]에 대화 원문
+    except ImportError:  # pragma: no cover
+        pass
+    try:
+        import httpx
+
+        types_.append(httpx.HTTPStatusError)  # 요청 URL에 토큰 쿼리
+    except ImportError:  # pragma: no cover
+        pass
+    return tuple(types_)
+
+
+_SENSITIVE_EXCEPTIONS = _sensitive_exception_types()
+
+
+def safe_exception_message(exc: BaseException) -> str:
+    """로그에 남길 예외 설명. 원문을 싣는 예외는 안전한 부분만, 나머지는 그대로."""
+    if isinstance(exc, _SENSITIVE_EXCEPTIONS):
+        return safe_exception_detail(exc) or "<내용 생략>"
+    return str(exc)
+
+
+def _has_sensitive_exception(exc: BaseException) -> bool:
+    for item in _exception_chain(exc):
+        if isinstance(item, _SENSITIVE_EXCEPTIONS):
+            return True
+        if isinstance(item, BaseExceptionGroup) and any(_has_sensitive_exception(sub) for sub in item.exceptions):
+            return True
+    return False
+
+
+def _exception_name(item: BaseException) -> str:
+    name = type(item).__qualname__
+    module = type(item).__module__
+    return name if module in ("builtins", "__main__") else f"{module}.{name}"
+
+
+def _exception_line(item: BaseException) -> str:
+    message = safe_exception_message(item)
+    return f"{_exception_name(item)}: {message}" if message else _exception_name(item)
+
+
+def _group_members(group: BaseExceptionGroup, depth: int = 1) -> list[str]:
+    # 하위 예외는 이름과 안전한 설명만 남긴다(하위 traceback은 생략).
+    lines: list[str] = []
+    for sub in group.exceptions:
+        lines.append(f"{'  ' * depth}+ {_exception_line(sub)}\n")
+        if isinstance(sub, BaseExceptionGroup):
+            lines.extend(_group_members(sub, depth + 1))
+    return lines
+
+
+def safe_format_exception(exc: BaseException) -> str:
+    """traceback 형식 그대로, 예외 설명만 [safe_exception_message]로 바꾼다. ExceptionGroup 하위 예외는 이름·설명만 남긴다."""
+    parts: list[str] = []
+    for i, item in enumerate(_exception_chain(exc)):
+        if i:
+            parts.append(
+                "\nThe above exception was the direct cause of the following exception:\n\n"
+                if item.__cause__ is not None
+                else "\nDuring handling of the above exception, another exception occurred:\n\n"
+            )
+        if item.__traceback__ is not None:
+            parts.append("Traceback (most recent call last):\n")
+            parts.extend(traceback.format_tb(item.__traceback__))
+        parts.append(_exception_line(item) + "\n")
+        if isinstance(item, BaseExceptionGroup):
+            parts.extend(_group_members(item))
+    return "".join(parts).rstrip("\n")
+
+
+class SensitiveExceptionFilter(logging.Filter):
+    """로그 줄과 traceback에서 원문을 싣는 예외(검증 오류·SQL 오류·HTTP 상태 오류)의 설명을 가린다.
+
+    traceback은 `exc_text`에 미리 만들어 두면 Formatter가 그대로 쓴다. 다른 핸들러(Discord)는 `exc_info`를 보므로 영향이 없다.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple) and any(isinstance(a, _SENSITIVE_EXCEPTIONS) for a in record.args):
+            record.args = tuple(
+                safe_exception_message(a) if isinstance(a, _SENSITIVE_EXCEPTIONS) else a for a in record.args
+            )
+        exc = record.exc_info[1] if record.exc_info else None
+        if exc is not None and not record.exc_text and _has_sensitive_exception(exc):
+            record.exc_text = safe_format_exception(exc)
+        return True
+
+
+def _attach_filter(target: logging.Logger | logging.Handler, filter_type: type[logging.Filter]) -> None:
+    if not any(isinstance(f, filter_type) for f in target.filters):
+        target.addFilter(filter_type())
+
+
+def _attach_request_log_filters() -> None:
+    for name in _REQUEST_LOGGERS:
+        target = logging.getLogger(name)
+        _attach_filter(target, SecretQueryFilter)
+        _attach_filter(target, SensitiveExceptionFilter)
 
 # 알림의 호출 경로에는 이 디렉터리(app/) 아래 프레임만 싣는다.
 _APP_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -249,6 +386,8 @@ class DiscordErrorHandler(logging.Handler):
 
 
 def setup_logging(level: int = logging.INFO) -> None:
+    # 루트 핸들러 유무와 상관없이 건다. uvicorn 로거는 자기 핸들러로 바로 쓰기 때문이다.
+    _attach_request_log_filters()
     logger = logging.getLogger()
     if logger.handlers:
         return  # 중복 설정 방지
@@ -257,6 +396,8 @@ def setup_logging(level: int = logging.INFO) -> None:
     h.setFormatter(logging.Formatter(
         "%(asctime)s %(levelname)s %(name)s - %(message)s"
     ))
+    # 앱 로거는 여러 개라 루트 출력 핸들러에 건다. 전파돼 오는 레코드는 로거 필터를 거치지 않는다.
+    _attach_filter(h, SensitiveExceptionFilter)
     logger.addHandler(h)
     # httpx는 INFO로 모든 요청 URL을 남긴다("HTTP Request: POST <url>"). Discord 웹훅 토큰,
     # Render 배포 훅 키, Google tokeninfo의 id_token이 URL에 들어 있으므로 WARNING 이상만 남긴다.

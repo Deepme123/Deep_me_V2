@@ -166,9 +166,10 @@ class WSConfig:
     MIN_CLOSE_ORDER: int = int(os.getenv("MIN_CLOSE_ORDER", "16"))
     # 판단기(진행 메모) 사용 여부. 끄면 노아가 메모 없이 응답한다.
     JUDGE_ENABLED: bool = os.getenv("JUDGE_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
-    # 매 턴 판단 결과(JSON)와 진행 메모 내용을 info 로그에 남긴다(검증·공유용). 사용자 말이 섞이므로
-    # 끄면 단계·플래그·소요 시간만 남는다. 단계 요약 로그(WS flow)는 항상 남는다.
-    FLOW_MEMO_LOG: bool = os.getenv("FLOW_MEMO_LOG", "true").strip().lower() in ("1", "true", "yes", "on")
+    # 매 턴 판단 결과(JSON)·진행 메모·고쳐 쓰기 전후 답을 info 로그에 남긴다(검증용). 사용자 말이 섞이므로
+    # 기본은 끄고 필요할 때만 켠다. 꺼도 단계·플래그·소요 시간(WS flow)은 남는다. 사용자 메시지 원문은
+    # 이 값과 상관없이 로그에 남기지 않는다(받은 글자 수만).
+    FLOW_MEMO_LOG: bool = os.getenv("FLOW_MEMO_LOG", "false").strip().lower() in ("1", "true", "yes", "on")
     # 노아 답 고쳐 쓰기 호출 타임아웃(초). 넘기면 고치지 않은 답을 보낸다.
     REPLY_REWRITE_TIMEOUT: float = float(os.getenv("REPLY_REWRITE_TIMEOUT", "20"))
     # 세션 오픈 직후 서버가 먼저 인사 메시지를 보내기 전 대기하는 시간(초).
@@ -446,7 +447,7 @@ class _EmotionWSHandler:
         if len(user_text.encode("utf-8")) > CFG.WS_MAX_USER_TEXT_LEN:
             await self.guard_send({"type": "error", "message": "message_too_large"})
             return False
-        logger.info("WS recv user | %s", mask_preview(user_text, 100))
+        logger.info("WS recv user | session_id=%s chars=%d", self.session_id, len(user_text))
 
         async with _session_turn_lock(self.session_id):
             # 기다리는 동안 이전 연결의 끝인사 턴이 세션을 닫았을 수 있다.
