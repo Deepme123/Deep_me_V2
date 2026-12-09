@@ -6,8 +6,8 @@
 
 `main`·`develop`으로의 **Pull Request**에서 돌고(`on: pull_request: branches: [main, develop]`),
 Oracle 테스트 서버 배포(`deploy-test.yml`)가 배포 전에 같은 워크플로를 불러 돌립니다(`workflow_call`).
-`develop`에 머지되면 바로 테스트 서버로 배포되므로 `develop` 대상 PR에서도 검사합니다. 다만 `develop`에는 브랜치 보호가
-없어 CI가 실패한 PR도 머지할 수 있습니다(강제하려면 브랜치 보호에서 `test`·`migrations`를 필수 상태 검사로 지정).
+`develop`에 머지되면 바로 테스트 서버로 배포되므로 `develop` 대상 PR에서도 검사합니다. `develop`은 ruleset
+`protect-develop`으로 PR을 거쳐야 하고 `test`·`migrations`가 통과해야 머지되며, 삭제와 강제 push가 막혀 있습니다.
 Oracle 배포는 CI를 통과한 커밋만 배포하지만, Render 테스트 배포(웹훅)는 CI와 무관하게 바로 진행됩니다.
 
 | Job | 내용 |

@@ -349,12 +349,11 @@ async for chunk in provider.stream_chat(messages, ...):
 
 환경변수 `LLM_PROVIDER=anthropic`으로 전환 가능. 코드 변경 불필요.
 
-모델명(`LLM_MODEL`)이 환경변수로 설정되지 않은 경우, backend/analyze/desire
-세 서비스 모두 `app/core/llm_settings.get_llm_settings()`를 통해 각자의
-`model_default` 인자값(현재 코드 기준 `gpt-5.4-mini-2026-03-17`)으로 폴백합니다.
-`.env.example`의 `LLM_MODEL=gpt-4o-mini`는 어디까지나 예시값이며, 실제 기본
-동작은 이 코드 폴백값을 따릅니다. `desire` 서비스는 `NEED_CARD_MODEL`(레거시
-이름)로 개별 모델을 지정할 수 있습니다.
+모델명(`LLM_MODEL`)이 환경변수로 설정되지 않은 경우, 모든 LLM 호출이
+`app/core/llm_settings.get_llm_settings()`를 통해 코드 기본값 `DEFAULT_LLM_MODEL`(현재 `gpt-6-luna`)로 폴백합니다.
+기능별 설정(출력 상한·타임아웃)은 `app/core/llm/providers.py`의 `_CHAT`/`_CARD`/`_TASK`/`_DESIRE`에 있고,
+`effective_llm_models()`가 기능별 실제 모델을 계산해 서버 시작 로그에 남깁니다.
+`desire` 서비스의 `NEED_CARD_MODEL`(레거시 이름)은 `LLM_MODEL`이 없을 때만 쓰입니다.
 
 ---
 
