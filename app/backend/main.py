@@ -11,6 +11,7 @@ from app.db.session import get_engine, ANALYZE_REQUIRED_TABLES
 from app.db.health import check_db_tables, health_db_response
 from app.backend.core.rate_limit import limiter as rate_limiter, RATELIMIT_ENABLED
 from app.backend.core.deletion_scheduler import start_scheduler, shutdown_scheduler
+from app.core.llm.providers import llm_models_summary
 
 # 모델 모듈 임포트(테이블 등록 보장용)
 from app.core.models import emotion as _m_emotion  # noqa: F401
@@ -81,6 +82,11 @@ async def add_charset_for_json(request: Request, call_next) -> Response:
 @app.on_event("startup")
 def validate_required_tables() -> None:
     check_db_tables(get_engine(), ANALYZE_REQUIRED_TABLES, "core+analyze")
+
+
+@app.on_event("startup")
+def _log_llm_models() -> None:
+    logger.info(llm_models_summary())
 
 
 @app.on_event("startup")
