@@ -90,7 +90,7 @@ uvicorn app.main:app --reload
 
 **접속 주소:**
 - API 서버: http://localhost:8000
-- Swagger UI: http://localhost:8000/docs (로컬 `APP_ENV=development`·테스트 서버만. 운영은 `/docs`·`/redoc`·`/openapi.json`을 끔 — `runtime_env.api_docs_enabled`)
+- Swagger UI: http://localhost:8000/docs (로컬 `APP_ENV=development|local`·테스트 서버만. 운영은 `/docs`·`/redoc`·`/openapi.json`을 끔 — `runtime_env.api_docs_enabled`)
 
 프론트엔드(Flutter)는 별도 레포를 `frontend/`에 클론한 뒤 `flutter pub get && flutter run`으로
 실행합니다. 자세한 내용은 `FRONTEND.md` 참조.

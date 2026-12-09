@@ -111,7 +111,7 @@ uvicorn app.main:app --reload
 | `http://localhost:8000/health` | API 헬스체크 |
 | `http://localhost:8000/health/db` | DB 연결 확인 |
 | `http://localhost:8000/health/llm` | LLM 연결 확인 |
-| `http://localhost:8000/docs` | Swagger UI(로컬 `APP_ENV=development`·테스트 서버만. 운영은 `/docs`·`/redoc`·`/openapi.json`을 끔) |
+| `http://localhost:8000/docs` | Swagger UI(로컬 `APP_ENV=development|local`·테스트 서버만. 운영은 `/docs`·`/redoc`·`/openapi.json`을 끔) |
 | `WS ws://localhost:8000/ws/emotion` | WebSocket 대화 채널 |
 
 프론트엔드는 별도 레포(`frontend/`, git 추적 제외)에서 관리되며 실행 방법은 해당 레포의
