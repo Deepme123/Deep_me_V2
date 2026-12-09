@@ -1,8 +1,10 @@
 # Oracle 테스트 서버 배포
 
-`develop` push(문서만 바꾼 push 제외) 때 `.github/workflows/deploy-test.yml`이 VM에 SSH로 들어가 `deploy.sh`를 실행한다.
+`develop` push(문서만 바꾼 push 제외) 때 `.github/workflows/deploy-test.yml`이 그 커밋으로 CI(`ci.yml`, 테스트·마이그레이션 검사)를 먼저 돌리고,
+통과하면 VM에 SSH로 들어가 `deploy.sh <커밋>`을 실행한다. VM은 그 커밋이 `develop`에 있는지 확인한 뒤 **정확히 그 커밋**을 배포한다
+(그사이 develop이 앞서 나가도 검사 안 된 커밋은 나가지 않는다). CI가 실패하면 배포하지 않고 Discord에 실패로 알린다.
 수동 실행(Actions → Deploy test (Oracle) → Run workflow)은 이 워크플로가 기본 브랜치(`main`)에 들어간 뒤부터 버튼이 보인다.
-어느 브랜치에서 실행하든 배포하는 것은 `origin/develop`이고, 알림의 커밋은 VM이 실제로 배포한 커밋이다.
+어느 브랜치에서 실행하든 그 시점의 `develop` 커밋을 검사하고 배포하며, 알림의 커밋은 VM이 실제로 배포한 커밋이다.
 
 | 항목 | 값 |
 |---|---|
@@ -14,7 +16,7 @@
 
 ## 배포 키
 
-- CI의 키는 VM 사용자 `deploy`로만 접속하고, `authorized_keys`의 강제 명령 때문에 `deploy.sh` 외에는 아무것도 실행할 수 없다.
+- CI의 키는 VM 사용자 `deploy`로만 접속하고, `authorized_keys`의 강제 명령 때문에 `deploy.sh` 외에는 아무것도 실행할 수 없다. 보낸 명령 문자열은 인자 하나로만 넘어가고, 스크립트가 40자리 16진수가 아니면 거부한다.
 - 레포 Secrets: `ORACLE_TEST_SSH_KEY`(그 키의 개인 키). 선택: `DISCORD_WEBHOOK_URL_TEST`(배포 결과 알림).
 - VM 호스트 키는 `known_hosts`에 고정했다. VM을 다시 만들면 `ssh-keyscan -t ed25519 api-test.deepme.site`로 갱신한다.
 
@@ -24,14 +26,14 @@
 # 배포 스크립트 설치(이 파일을 바꿀 때마다 다시 설치)
 sudo install -m 755 -o root -g root deploy.sh /usr/local/sbin/deepme-test-deploy
 
-# 배포 전용 사용자와 sudo 권한(이 스크립트 하나만, 인자 없이)
+# 배포 전용 사용자와 sudo 권한(이 스크립트 하나만. 인자는 스크립트가 커밋 해시 형식만 받음)
 sudo useradd --create-home --shell /bin/sh deploy
-echo 'deploy ALL=(root) NOPASSWD: /usr/local/sbin/deepme-test-deploy ""' | sudo tee /etc/sudoers.d/deepme-test-deploy
+echo 'deploy ALL=(root) NOPASSWD: /usr/local/sbin/deepme-test-deploy *' | sudo tee /etc/sudoers.d/deepme-test-deploy
 sudo chmod 440 /etc/sudoers.d/deepme-test-deploy && sudo visudo -c
 
 # 배포 키: 강제 명령 + 포워딩 등 금지. root 소유라 deploy 사용자가 강제 명령을 고칠 수 없다
 sudo install -d -m 755 -o root -g root /home/deploy/.ssh
-echo 'restrict,command="sudo /usr/local/sbin/deepme-test-deploy" ssh-ed25519 AAAA... deepme-test-deploy' \
+echo 'restrict,command="sudo /usr/local/sbin/deepme-test-deploy \"$SSH_ORIGINAL_COMMAND\"" ssh-ed25519 AAAA... deepme-test-deploy' \
   | sudo tee /home/deploy/.ssh/authorized_keys
 sudo chown root:root /home/deploy/.ssh/authorized_keys && sudo chmod 644 /home/deploy/.ssh/authorized_keys
 ```
@@ -97,4 +99,7 @@ ssh -t -i ~/.ssh/deepme_oci ubuntu@api-test.deepme.site \
 Actions 로그는 공개되므로 서버 로그와 마이그레이션 출력을 싣지 않는다. VM에서 본다:
 `journalctl -u deepme-test-migrate`(마이그레이션), `journalctl -u deepme-test -n 100`(앱).
 잡이 시간 초과·취소로 SSH가 끊기면 원격 스크립트가 중간에 멈출 수 있으니, 그때는 VM에서 상태를 확인하고 다시 실행한다.
+배포 스크립트는 지금 배포된 것보다 예전 커밋으로 가는 배포를 거부한다(옛 Actions 실행을 다시 돌려도 되돌아가지 않음).
+되돌려야 하면 `ubuntu`로 접속해 `sudo -u deepme git -C /opt/deepme/app reset --hard <커밋>` → `sudo -u deepme /opt/deepme/venv/bin/pip install -r /opt/deepme/app/requirements.txt` → `sudo systemctl restart deepme-test`로 직접 한다
+(그 커밋보다 새 마이그레이션이 이미 적용돼 있으면 `alembic downgrade`가 먼저 필요하다).
 마이그레이션이 실패하면 재시작 전에 멈추므로 이전 프로세스가 계속 떠 있다.

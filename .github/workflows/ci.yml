@@ -1,8 +1,15 @@
 name: CI
 
 on:
+  # develop에 머지되면 테스트 서버로 바로 배포되므로 develop 대상 PR에서도 돌린다.
   pull_request:
-    branches: [main]
+    branches: [main, develop]
+  # deploy-test.yml이 Oracle 배포 전에 같은 검사를 돌린다. 배포할 커밋을 ref로 받아 그 커밋을 검사한다.
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
 
 jobs:
   test:
@@ -15,6 +22,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # PR에서는 비어 있어 기본값(PR 병합 커밋)을 쓴다.
+          ref: ${{ inputs.ref }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -42,6 +52,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # PR에서는 비어 있어 기본값(PR 병합 커밋)을 쓴다.
+          ref: ${{ inputs.ref }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -81,6 +94,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # PR에서는 비어 있어 기본값(PR 병합 커밋)을 쓴다.
+          ref: ${{ inputs.ref }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
