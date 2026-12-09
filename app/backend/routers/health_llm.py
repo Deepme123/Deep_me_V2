@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from typing import Optional, Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
@@ -22,7 +22,7 @@ HEALTHCHECK_QUERY_DESCRIPTION = (
 @limiter.limit("5/minute")
 def health_llm(
     request: Request,
-    q: Optional[str] = Query(None, max_length=500, description=HEALTHCHECK_QUERY_DESCRIPTION),
+    q: Annotated[Optional[str], Query(max_length=500, description=HEALTHCHECK_QUERY_DESCRIPTION)] = None,
 ):
     text = generate_noa_response(
         system_prompt="(healthcheck)",
@@ -44,7 +44,7 @@ def health_llm(
 @limiter.limit("5/minute")
 async def health_llm_stream(
     request: Request,
-    q: Optional[str] = Query(None, max_length=500, description=HEALTHCHECK_QUERY_DESCRIPTION),
+    q: Annotated[Optional[str], Query(max_length=500, description=HEALTHCHECK_QUERY_DESCRIPTION)] = None,
 ):
     tokens: list[str] = []
     try:
