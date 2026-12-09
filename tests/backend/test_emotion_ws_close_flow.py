@@ -726,6 +726,7 @@ def test_every_turn_logs_judge_result_memo_and_timing(ws_harness, monkeypatch, c
 
     from app.backend.services.judge_service import JudgeResult
 
+    monkeypatch.setattr(emotion_ws.CFG, "FLOW_MEMO_LOG", True)
     ws_harness[0].current_steps = [3]
     _enable_judge(monkeypatch, JudgeResult(read="반어", thread="언제부터인지"))
     _capture_stream(monkeypatch)
@@ -972,6 +973,8 @@ def test_banned_ending_in_reply_is_rewritten_and_logged(ws_harness, monkeypatch,
 
     from app.backend.services.judge_service import JudgeResult
 
+    monkeypatch.setattr(emotion_ws.CFG, "FLOW_MEMO_LOG", True)
+
     store, client = ws_harness
     store.current_steps = [3]
     _enable_judge(monkeypatch, JudgeResult())
@@ -1175,3 +1178,30 @@ def test_send_backpressure_during_reply_is_not_alerted(ws_harness, monkeypatch, 
 
     assert events[2]["message"] == "send_backpressure"
     assert _error_records(caplog) == []
+
+
+@pytest.mark.skipif("FLOW_MEMO_LOG" in os.environ, reason="환경변수로 지정된 실행에서는 기본값을 볼 수 없다")
+def test_flow_memo_log_is_off_by_default():
+    # 판단 JSON·메모·고쳐 쓰기 전후 답에는 사용자 말이 섞인다. 켜 둔 서버만 남기도록 기본은 끈다.
+    assert emotion_ws.CFG.FLOW_MEMO_LOG is False
+
+
+def test_default_turn_logs_do_not_contain_user_text(ws_harness, monkeypatch, caplog):
+    # 사용자 말은 FLOW_MEMO_LOG를 꺼 두면 어떤 INFO 로그에도 남지 않아야 한다(받은 글자 수만).
+    import logging
+
+    from app.backend.services.judge_service import JudgeResult
+
+    monkeypatch.setattr(emotion_ws.CFG, "FLOW_MEMO_LOG", False)
+    ws_harness[0].current_steps = [3]
+    _enable_judge(monkeypatch, JudgeResult(read="팀장 얘기", thread="팀장이 소리침"))
+    _capture_stream(monkeypatch)
+    secret = "팀장이 오늘 회의에서 소리쳤어"
+
+    with caplog.at_level(logging.INFO):
+        with _open_ws(ws_harness[1]) as ws:
+            _send_message_and_collect(ws, secret, ["message_start", "message_delta", "message_end", "message"])
+
+    messages = [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO]
+    assert any(m.startswith("WS recv user |") and f"chars={len(secret)}" in m for m in messages)
+    assert not [m for m in messages if "팀장" in m]

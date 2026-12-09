@@ -40,6 +40,11 @@ sudo chown root:root /home/deploy/.ssh/authorized_keys && sudo chmod 644 /home/d
 # 유휴 회수 방지: 매일 03:00 KST에 vCPU 하나를 90분 쓴다(가장 낮은 우선순위)
 sudo install -m 644 deepme-keepalive.service deepme-keepalive.timer /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now deepme-keepalive.timer
+
+# 로그(journald) 보관 한도: 1GB, 30일
+sudo install -d /etc/systemd/journald.conf.d
+sudo install -m 644 journald-deepme.conf /etc/systemd/journald.conf.d/deepme.conf
+sudo systemctl restart systemd-journald
 ```
 
 Oracle은 Always Free 인스턴스가 7일 동안 CPU 95번째 백분위·네트워크 사용률이 모두 20% 미만이면 회수할 수 있다
