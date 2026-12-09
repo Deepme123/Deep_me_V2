@@ -68,9 +68,20 @@ def _model_field_names() -> set[str]:
 
 
 def _validation_errors(exc: Any) -> str:
+    errors = exc.errors(include_input=False, include_url=False, include_context=False)
+    return _summarize_errors(errors, exc.error_count())
+
+
+def _fastapi_validation_errors(exc: Any) -> str:
+    # FastAPI 검증 오류(응답·요청)는 pydantic ValidationError가 아니고, errors()에 input(응답 원문)이 실린다.
+    errors = list(exc.errors())
+    return _summarize_errors(errors, len(errors))
+
+
+def _summarize_errors(errors: list[Any], count: int) -> str:
     field_names = _model_field_names()
     parts = []
-    for err in exc.errors(include_input=False, include_url=False, include_context=False)[:_MAX_VALIDATION_ERRORS]:
+    for err in errors[:_MAX_VALIDATION_ERRORS]:
         # loc의 문자열 중 dict 키는 LLM 출력일 수 있어, 스키마 필드 이름 모양(ASCII 식별자)만 남긴다.
         loc_parts = [
             str(p) if isinstance(p, int) or (isinstance(p, str) and p in field_names) else "?"
@@ -80,7 +91,7 @@ def _validation_errors(exc: Any) -> str:
             loc_parts[-1] = "?"  # 스키마에 없는 키 — LLM이 만든 이름이다
         loc = ".".join(loc_parts)
         parts.append(f"{loc or '?'} ({err.get('type', '?')})")
-    return f"{exc.error_count()} errors: " + ", ".join(parts)
+    return f"{count} errors: " + ", ".join(parts)
 
 
 def _api_connection_error(exc: Any) -> str:
@@ -109,6 +120,12 @@ def _build_rules() -> list[tuple[type[BaseException], Callable[[Any], str | None
         import pydantic
 
         rules.append((pydantic.ValidationError, _validation_errors))
+    except ImportError:  # pragma: no cover
+        pass
+    try:
+        from fastapi.exceptions import ValidationException as FastAPIValidationException
+
+        rules.append((FastAPIValidationException, _fastapi_validation_errors))
     except ImportError:  # pragma: no cover
         pass
     try:

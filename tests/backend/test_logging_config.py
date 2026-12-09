@@ -6,6 +6,8 @@ import time
 import types
 from pathlib import Path
 
+import pytest
+
 ROOT_DIR = Path(__file__).resolve().parents[2]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
@@ -547,3 +549,246 @@ def test_setup_logging_silences_url_logging_libraries(monkeypatch):
     assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
     assert not logging.getLogger("httpcore").isEnabledFor(logging.INFO)
     assert logging.getLogger("httpx").isEnabledFor(logging.WARNING)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("/ws/emotion?user_id=u1&token=eyJa.b.c", "/ws/emotion?user_id=u1&token=<redacted>"),
+        ("/ws/emotion?token=eyJa.b.c&user_id=u1", "/ws/emotion?token=<redacted>&user_id=u1"),
+        ("/ws/emotion?access_token=x&auth_token=y", "/ws/emotion?access_token=<redacted>&auth_token=<redacted>"),
+        ("/ws/emotion?TOKEN=x", "/ws/emotion?TOKEN=<redacted>"),
+        # 이름이 token으로 끝나기만 하는 다른 쿼리와 쿼리 없는 경로는 그대로 둔다.
+        ("/emotion/sessions?limit=50&csrf_token_hint=1", "/emotion/sessions?limit=50&csrf_token_hint=1"),
+        ("/ws/emotion?mytoken=x", "/ws/emotion?mytoken=x"),
+        ("/health", "/health"),
+    ],
+)
+def test_redact_query_secrets(text, expected):
+    assert logging_config.redact_query_secrets(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("logger_name", "fmt", "args"),
+    [
+        # uvicorn의 실제 형식: WebSocket 수락(uvicorn.error), HTTP 접근 로그(uvicorn.access).
+        ("uvicorn.error", '%s - "WebSocket %s" [accepted]', ("1.2.3.4:0", "/ws/emotion?user_id=u1&token=eyJa.b.c")),
+        ("uvicorn.access", '%s - "%s %s HTTP/%s" %d', ("1.2.3.4:0", "GET", "/x?token=eyJa.b.c", "1.1", 200)),
+    ],
+)
+def test_setup_logging_redacts_token_query_in_uvicorn_logs(monkeypatch, logger_name, fmt, args):
+    root = logging.getLogger()
+    target = logging.getLogger(logger_name)
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", root.level)
+    monkeypatch.setattr(target, "filters", [])
+    monkeypatch.setattr(target, "handlers", [])
+    monkeypatch.setattr(target, "propagate", False)
+    monkeypatch.setattr(target, "level", logging.INFO)
+    monkeypatch.setattr(logging_config, "DISCORD_ERROR_WEBHOOK_URL", "")
+    lines = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record):
+            lines.append(record.getMessage())
+
+    target.addHandler(_Capture())
+
+    logging_config.setup_logging()
+    logging_config.setup_logging()  # 다시 불러도 필터가 겹치지 않는다
+    target.info(fmt, *args)
+
+    assert len([f for f in target.filters if isinstance(f, logging_config.SecretQueryFilter)]) == 1
+    assert "eyJa.b.c" not in lines[0]
+    assert "token=<redacted>" in lines[0]
+
+
+def _validation_error(secret: str):
+    import pydantic
+
+    class _Card(pydantic.BaseModel):
+        model_config = pydantic.ConfigDict(extra="forbid")
+        summary: int
+
+    try:
+        _Card.model_validate({"summary": secret})
+    except pydantic.ValidationError as e:
+        return e
+    raise AssertionError("ValidationError가 나야 한다")
+
+
+def _statement_error(secret: str):
+    import sqlalchemy as sa
+
+    engine = sa.create_engine("sqlite://")
+    try:
+        with engine.connect() as conn:
+            conn.execute(sa.text("INSERT INTO missing_table (v) VALUES (:v)"), {"v": secret})
+    except sa.exc.StatementError as e:
+        return e
+    raise AssertionError("StatementError가 나야 한다")
+
+
+def _format_through_root_handler(monkeypatch, emit):
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", root.level)
+    monkeypatch.setattr(logging_config, "DISCORD_ERROR_WEBHOOK_URL", "")
+    logging_config.setup_logging()
+    handler = root.handlers[0]
+    lines = []
+    monkeypatch.setattr(handler, "emit", lambda record: lines.append(handler.format(record)))
+    emit(logging.getLogger("app.test.sensitive"))
+    return lines[0]
+
+
+@pytest.mark.parametrize("make_error", [_validation_error, _statement_error])
+def test_root_output_hides_sensitive_exception_text_in_traceback(monkeypatch, make_error):
+    secret = "팀장이소리친비밀"
+    err = make_error(secret)
+    assert secret in str(err)  # 대조: 원래 예외 문구에는 원문이 있다
+
+    def emit(log):
+        try:
+            raise RuntimeError("wrapped") from err
+        except RuntimeError:
+            log.exception("analysis failed")
+
+    out = _format_through_root_handler(monkeypatch, emit)
+    assert secret not in out
+    assert "Traceback (most recent call last)" in out and "RuntimeError: wrapped" in out
+    assert type(err).__name__ in out
+
+
+def test_root_output_hides_sensitive_exception_in_log_args(monkeypatch):
+    secret = "팀장이소리친비밀"
+    err = _validation_error(secret)
+    out = _format_through_root_handler(monkeypatch, lambda log: log.warning("card attempt failed: %s", err))
+    assert secret not in out and "card attempt failed:" in out
+
+
+def test_root_output_keeps_ordinary_exception_text(monkeypatch):
+    # 원문을 싣지 않는 예외는 디버깅을 위해 그대로 둔다.
+    def emit(log):
+        try:
+            {}["missing_key"]
+        except KeyError:
+            log.exception("lookup failed")
+
+    out = _format_through_root_handler(monkeypatch, emit)
+    assert "KeyError: 'missing_key'" in out
+
+
+def test_uvicorn_error_traceback_hides_sensitive_exception(monkeypatch):
+    # 처리되지 않은 요청 예외는 uvicorn.error가 자기 핸들러로 traceback을 남긴다.
+    secret = "팀장이소리친비밀"
+    err = _validation_error(secret)
+    target = logging.getLogger("uvicorn.error")
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", root.level)
+    monkeypatch.setattr(target, "filters", [])
+    monkeypatch.setattr(target, "handlers", [])
+    monkeypatch.setattr(target, "propagate", False)
+    monkeypatch.setattr(logging_config, "DISCORD_ERROR_WEBHOOK_URL", "")
+    lines = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record):
+            lines.append(logging.Formatter("%(message)s").format(record))
+
+    target.addHandler(_Capture())
+    logging_config.setup_logging()
+    try:
+        raise err
+    except Exception:
+        target.error("Exception in ASGI application\n", exc_info=True)
+
+    assert secret not in lines[0] and "ValidationError" in lines[0]
+
+
+def test_engine_hides_sql_parameters(monkeypatch):
+    from app.db import session as db_session
+
+    captured = {}
+    monkeypatch.setattr(db_session, "get_database_url", lambda: "postgresql://u:p@h/db")
+    monkeypatch.setattr(db_session, "create_engine", lambda url, **kw: captured.update(kw) or object())
+    db_session.get_engine.cache_clear()
+    try:
+        db_session.get_engine()
+    finally:
+        db_session.get_engine.cache_clear()
+    assert captured.get("hide_parameters") is True
+
+
+def _raise_wrapping(kind: str, inner: BaseException):
+    try:
+        if kind == "cause":
+            try:
+                raise inner
+            except BaseException as e:
+                raise RuntimeError("wrapped") from e
+        else:
+            try:
+                raise inner
+            except BaseException:
+                raise RuntimeError("while handling")
+    except RuntimeError as outer:
+        return outer
+    raise AssertionError
+
+
+@pytest.mark.parametrize(
+    ("kind", "separator"),
+    [
+        ("cause", "The above exception was the direct cause of the following exception:"),
+        ("context", "During handling of the above exception, another exception occurred:"),
+    ],
+)
+def test_safe_format_exception_keeps_standard_order_and_frames(kind, separator):
+    import traceback
+
+    secret = "팀장이소리친비밀"
+    outer = _raise_wrapping(kind, _validation_error(secret))
+    standard = "".join(traceback.format_exception(outer))
+    safe = logging_config.safe_format_exception(outer)
+
+    assert secret not in safe
+    # 원인 예외가 먼저, 구분 문구, 마지막 예외 순서와 프레임 줄은 표준 traceback과 같다.
+    assert safe.index("ValidationError") < safe.index(separator) < safe.index("RuntimeError")
+    frames = lambda text: [l for l in text.splitlines() if l.startswith("  File ")]
+    assert frames(safe) == frames(standard)
+
+
+def test_exception_group_with_sensitive_member_is_hidden(monkeypatch):
+    secret = "팀장이소리친비밀"
+    group = ExceptionGroup("tg", [_validation_error(secret), ValueError("plain detail")])
+
+    def emit(log):
+        try:
+            raise RuntimeError("wrapped") from group
+        except RuntimeError:
+            log.exception("task group failed")
+
+    out = _format_through_root_handler(monkeypatch, emit)
+    assert secret not in out
+    assert "ValidationError" in out and "ValueError: plain detail" in out
+
+
+def test_fastapi_response_validation_error_is_hidden(monkeypatch):
+    # 응답 모델과 맞지 않는 DB 행은 처리되지 않은 예외로 uvicorn traceback에 남는다. input에 응답 원문이 실린다.
+    from fastapi.exceptions import ResponseValidationError
+
+    secret = "팀장이소리친비밀"
+    err = ResponseValidationError([{"type": "missing", "loc": ("response", "b"), "msg": "Field required", "input": {"a": secret}}])
+    assert secret in str(err)
+
+    def emit(log):
+        try:
+            raise err
+        except ResponseValidationError:
+            log.exception("request failed")
+
+    out = _format_through_root_handler(monkeypatch, emit)
+    assert secret not in out
+    assert "ResponseValidationError: 1 errors:" in out and "(missing)" in out
