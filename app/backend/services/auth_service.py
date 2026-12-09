@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
 from uuid import UUID
 
 from fastapi import HTTPException, Request, Response, status
@@ -18,6 +17,7 @@ from app.backend.core.tokens import (
 )
 from app.backend.models.refresh_token import RefreshToken
 from app.backend.models.user import User
+from app.core.clock import utcnow
 
 
 async def _extract_refresh_token(request: Request) -> str | None:
@@ -65,7 +65,7 @@ async def refresh_tokens(
     if rt_row.revoked_at is not None or rt_row.replaced_by is not None:
         for row in db.exec(select(RefreshToken).where(RefreshToken.user_id == rt_row.user_id)):
             if row.revoked_at is None:
-                row.revoked_at = datetime.utcnow()
+                row.revoked_at = utcnow()
         db.commit()
         clear_refresh_cookie(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token reused")
@@ -85,7 +85,7 @@ async def refresh_tokens(
     new_jti = new_refresh_jti()
     new_rt, new_exp = create_refresh_token(user.user_id, new_jti)
 
-    rt_row.revoked_at = datetime.utcnow()
+    rt_row.revoked_at = utcnow()
     rt_row.replaced_by = new_jti
 
     db.add(

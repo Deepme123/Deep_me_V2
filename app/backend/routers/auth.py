@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime
-from typing import Optional
+from typing import Optional, Annotated
 from uuid import UUID
 from urllib.parse import urlencode
 
@@ -27,6 +26,7 @@ from app.backend.core.tokens import (
     clear_refresh_cookie,
 )
 from app.core.auth import get_current_user
+from app.core.clock import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -216,7 +216,7 @@ async def google_auth_callback(
     code: str,
     request: Request,
     response: Response,
-    db: Session = Depends(get_session),
+    db: Annotated[Session, Depends(get_session)],
 ):
     # code → access_token 교환
     google_client_id, google_client_secret = _get_google_oauth_config()
@@ -267,7 +267,7 @@ async def auth_with_google(
     body: GoogleIdTokenReq,
     request: Request,
     response: Response,
-    db: Session = Depends(get_session),
+    db: Annotated[Session, Depends(get_session)],
 ):
     google_client_id, _google_client_secret = _get_google_oauth_config()
     async with httpx.AsyncClient() as http:
@@ -294,7 +294,7 @@ async def auth_with_google_access(
     body: GoogleAccessTokenReq,
     request: Request,
     response: Response,
-    db: Session = Depends(get_session),
+    db: Annotated[Session, Depends(get_session)],
 ):
     async with httpx.AsyncClient() as http:
         email, name = await _fetch_userinfo_with_access_token(http, body.access_token)
@@ -316,8 +316,8 @@ async def auth_with_google_access(
 @auth_router.get("/auth/logout", tags=["auth"])
 def logout(
     response: Response,
-    db: Session = Depends(get_session),
-    current_user_id: str = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_session)],
+    current_user_id: Annotated[str, Depends(get_current_user)],
 ):
     """
     현재 사용자 모든 RT 무효화 + 쿠키 제거
@@ -328,7 +328,7 @@ def logout(
             RefreshToken.revoked_at.is_(None),
         )
     ):
-        row.revoked_at = datetime.utcnow()
+        row.revoked_at = utcnow()
     db.commit()
 
     clear_refresh_cookie(response)
@@ -342,7 +342,7 @@ def logout(
 async def refresh_token_endpoint(
     request: Request,
     response: Response,
-    db: Session = Depends(get_session),
+    db: Annotated[Session, Depends(get_session)],
 ):
     """
     Refresh access token via secure RT rotation.
