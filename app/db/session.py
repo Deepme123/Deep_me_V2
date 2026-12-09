@@ -84,6 +84,8 @@ def get_database_url() -> str:
 def get_engine():
     return create_engine(
         get_database_url(),
+        # 오류 메시지의 [parameters]에 대화 원문이 실려 로그로 나가지 않게 한다(SQL문은 남는다).
+        hide_parameters=True,
         pool_pre_ping=True,
         pool_recycle=1800,
         pool_size=5,
