@@ -97,14 +97,12 @@ jobs:
           REPO: ${{ github.repository }}
           # Render 테스트 서비스가 남아 있는 동안은 같은 push에 두 알림이 오므로 구분한다. 끄고 나면 "테스트"로 바꾼다.
           ENV_LABEL: 테스트·Oracle
-        # 형식은 운영 서버의 Render 배포 알림(app/backend/services/deploy_discord.py)과 같고, 성공 알림의 설명 문장만 뺐다.
+        # 형식은 운영 서버의 Render 배포 알림(app/backend/services/deploy_discord.py)과 같고, 설명 문장(description)은 성공·실패 모두 뺐다(실패 이유는 '오류' 칸).
         run: |
           short="${DEPLOYED_SHA:0:7}"
           reason="결과: ${RESULT}. Actions 로그 ${RUN_URL} · VM \`journalctl -u deepme-test-migrate\`(마이그레이션) / \`-u deepme-test\`(앱)"
-          summary="\`${short}\` 커밋 ${ENV_LABEL} 서버 배포 중 오류 발생."
           if [ "$CI_RESULT" != success ]; then
             RESULT=failure
-            summary="\`${short}\` 커밋이 CI를 통과하지 못해 ${ENV_LABEL} 서버에 배포하지 않았어."
             reason="CI(테스트·마이그레이션 검사) 결과: ${CI_RESULT}. Actions 로그 ${RUN_URL}"
           fi
           message="확인 못 함"
@@ -116,7 +114,7 @@ jobs:
           fi
           now=$(date -u +"%Y-%m-%d %H:%M UTC")
           jq -n --arg result "$RESULT" --arg env "$ENV_LABEL" --arg short "${short:-unknown}" \
-            --arg message "$message" --arg author "$author" --arg now "$now" --arg reason "$reason" --arg summary "$summary" '
+            --arg message "$message" --arg author "$author" --arg now "$now" --arg reason "$reason" '
             ([{name: "커밋", value: "`\($short)` — \($message[0:100])", inline: false},
               {name: "작성자", value: $author, inline: true},
               {name: "시각", value: $now, inline: true}]) as $base
@@ -129,7 +127,6 @@ jobs:
               else
                 {embeds: [{
                   title: "❌ [\($env)] 배포 실패",
-                  description: $summary,
                   color: 15548997,
                   fields: ($base + [{name: "오류", value: $reason, inline: false}]),
                   footer: {text: "Deep Me Deploy Bot"}}]}
