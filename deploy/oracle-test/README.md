@@ -36,7 +36,16 @@ sudo install -d -m 755 -o root -g root /home/deploy/.ssh
 echo 'restrict,command="sudo /usr/local/sbin/deepme-test-deploy \"$SSH_ORIGINAL_COMMAND\"" ssh-ed25519 AAAA... deepme-test-deploy' \
   | sudo tee /home/deploy/.ssh/authorized_keys
 sudo chown root:root /home/deploy/.ssh/authorized_keys && sudo chmod 644 /home/deploy/.ssh/authorized_keys
+
+# 유휴 회수 방지: 매일 03:00 KST에 vCPU 하나를 90분 쓴다(가장 낮은 우선순위)
+sudo install -m 644 deepme-keepalive.service deepme-keepalive.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now deepme-keepalive.timer
 ```
+
+Oracle은 Always Free 인스턴스가 7일 동안 CPU 95번째 백분위·네트워크 사용률이 모두 20% 미만이면 회수할 수 있다
+([Always Free Resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)).
+테스트 서버의 평소 사용량은 이보다 낮아, 하루 90분(시간의 약 6%) CPU를 써서 95번째 백분위를 기준 위로 올린다.
+효과는 콘솔 Instance → Metrics의 CPU 사용률로 확인한다. 부트 볼륨 백업(무료 5개)을 하나 남겨 두면 회수돼도 그 백업으로 다시 만들 수 있다.
 
 ## VM 접속·DB 확인
 
