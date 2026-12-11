@@ -201,7 +201,7 @@ Render 대시보드에서 상태를 직접 확인하라는 알림으로 대체�
 | 항목 | 로컬 | 운영 |
 |------|------|------|
 | `SECURE_COOKIE` | false | true |
-| `DATABASE_URL` | localhost PostgreSQL | Render/Neon |
+| `DATABASE_URL` | localhost PostgreSQL(`docker compose`, 5433) | Render/Neon |
 | `CORS_ALLOW_ORIGINS` | localhost 포함 | 운영 도메인만 |
 | `JWT_SECRET_KEY` | 개발용 (약한 키) | 강력한 랜덤 키 |
 | HTTPS | 없음 | 필수 |

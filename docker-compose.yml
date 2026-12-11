@@ -1,0 +1,21 @@
+# 로컬 개발용 Postgres. 버전을 CI·Oracle 테스트 서버(Postgres 16)와 맞춘다. 앱은 컨테이너 밖(로컬 venv)에서 실행한다.
+# 로컬에 이미 5432를 쓰는 Postgres가 있어도 겹치지 않게 5433으로 연다. 계정·비밀번호는 로컬 전용 값이다.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: deepme
+      POSTGRES_PASSWORD: deepme
+      POSTGRES_DB: deepme
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - deepme-dev-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U deepme -d deepme"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  deepme-dev-db:
