@@ -84,8 +84,8 @@ flutter run                # 연결된 기기/에뮬레이터에서 실행
 | `http://localhost:8000/health` | API 서버 헬스체크 |
 | `http://localhost:8000/health/db` | DB 연결 확인 |
 | `http://localhost:8000/health/llm` | LLM 연결 확인 |
-| `http://localhost:8000/docs` | FastAPI 자동 생성 Swagger UI |
-| `http://localhost:8000/redoc` | ReDoc API 문서 |
+| `http://localhost:8000/docs` | FastAPI 자동 생성 Swagger UI(로컬 `APP_ENV=development|local`·테스트 서버만. 운영은 꺼짐) |
+| `http://localhost:8000/redoc` | ReDoc API 문서(로컬·테스트 서버만. 운영은 꺼짐) |
 
 > 과거에 있던 `/demo/emotion-analysis`(서버 렌더링 QA 데모)는 제거되었습니다.
 

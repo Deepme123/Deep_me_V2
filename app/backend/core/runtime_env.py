@@ -63,3 +63,8 @@ def runtime_env_label() -> str:
     if service_name in _TEST_RENDER_SERVICE_NAMES:
         return ENV_TEST
     return service_name or service_id or ENV_LOCAL
+
+
+def api_docs_enabled() -> bool:
+    """Swagger UI·ReDoc·openapi.json 공개 여부. 운영은 API 구조가 노출되지 않게 끄고, 로컬·테스트 서버만 켠다."""
+    return is_test_runtime()
