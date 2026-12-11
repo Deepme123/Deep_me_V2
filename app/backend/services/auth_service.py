@@ -20,12 +20,12 @@ from app.backend.models.user import User
 from app.core.clock import utcnow
 
 
-async def _extract_refresh_token(request: Request) -> str | None:
+def _extract_refresh_token(request: Request) -> str | None:
     """Read refresh token from HttpOnly cookie only (no JSON/body fallback)."""
     return request.cookies.get(REFRESH_COOKIE_NAME) or None
 
 
-async def refresh_tokens(
+def refresh_tokens(
     *,
     request: Request,
     response: Response,
@@ -40,7 +40,7 @@ async def refresh_tokens(
     - Stores hashed refresh tokens only
     - Rotates RT and sets HttpOnly cookie
     """
-    rt = await _extract_refresh_token(request)
+    rt = _extract_refresh_token(request)
     if not rt:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token missing")
 

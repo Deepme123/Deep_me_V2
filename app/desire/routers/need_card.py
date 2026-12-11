@@ -2,6 +2,7 @@ from typing import Optional, Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
 from sqlmodel import Session
 
 from app.db.session import get_session
@@ -71,7 +72,8 @@ async def analyze_need_cards(
     """
     from app.core.models.emotion import EmotionSession
 
-    session = db.get(EmotionSession, payload.session_id)
+    # 동기 세션이라 이벤트 루프를 막지 않게 스레드풀에서 읽는다(#126).
+    session = await run_in_threadpool(db.get, EmotionSession, payload.session_id)
     if session is None or session.user_id != UUID(user_id):
         raise HTTPException(status_code=404, detail="세션을 찾을 수 없습니다.")
 
