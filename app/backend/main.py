@@ -25,6 +25,7 @@ from app.backend.routers import emotion, auth, user, task, deletion_feedback, pr
 from app.backend.routers.emotion_ws import ws_router as emotion_ws_router
 from app.backend.routers import health_llm
 from app.backend.routers import deploy_webhook
+from app.backend.routers import discord_interactions
 
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -73,6 +74,7 @@ app.include_router(task.router)
 app.include_router(deletion_feedback.router)
 app.include_router(prompts.router)  # 테스트 런타임 전용 (그 외 404)
 app.include_router(deploy_webhook.router)
+app.include_router(discord_interactions.router)  # DISCORD_APP_PUBLIC_KEY 없으면 404
 
 
 @app.middleware("http")
