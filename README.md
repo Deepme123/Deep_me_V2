@@ -14,7 +14,7 @@
 
 | 항목 | 사항 |
 |------|------|
-| **Backend** | Python 3.10+ FastAPI + SQLModel + PostgreSQL + Alembic |
+| **Backend** | Python FastAPI + SQLModel + PostgreSQL + Alembic(로컬·CI·테스트 서버는 Python 3.11·Postgres 16, 운영 버전은 미확인) |
 | **LLM** | OpenAI (gpt-4o-mini 기본) / Anthropic Claude (전환 가능) |
 | **Auth** | Google OAuth 2.0 + JWT (Access/Refresh Token 이중 구조) |
 | **Frontend** | React 19 + TypeScript + Vite + React Router v7 |
@@ -51,8 +51,10 @@ Deep_me_V2/
 
 ## 요구 사항
 
-- Python 3.11 이상
-- pip
+- Python 3.11(CI·Oracle 테스트 서버와 같은 버전 — 더 새 버전 전용 문법을 로컬에서 놓치지 않게)
+  - 레포 루트에 `.python-version`을 두지 않는다. Render가 그 파일로 운영 Python 버전을 바꾼다(`.gitignore`로 막음)
+- uv(권장) 또는 pip
+- Docker(개발용 Postgres 16, `docker-compose.yml`)
 - 루트 `.env` 파일
 
 Python 의존성은 `requirements.txt` 에 정리되어 있습니다.
@@ -62,12 +64,12 @@ Python 의존성은 `requirements.txt` 에 정리되어 있습니다.
 ### 1단계: 환경 준비
 
 ```bash
-# Python 가상환경 생성
-python -m venv .venv
+# Python 3.11 가상환경 생성. 3.11이 없으면 uv가 받아서 쓴다
+uv venv --python 3.11
 source .venv/bin/activate  # Windows: .venv\Scripts\activate
+uv pip install -r requirements.txt
 
-# 의존성 설치
-pip install -r requirements.txt
+# uv 없이: python3.11 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
 ```
 
 ### 2단계: 환경변수 설정
@@ -79,13 +81,16 @@ cp .env.example .env
 `.env` 파일에서 최소한 다음을 설정하세요:
 ```env
 OPENAI_API_KEY=sk-...
-DATABASE_URL=postgresql+psycopg2://user:pass@localhost:5432/deepme
+DATABASE_URL=postgresql+psycopg2://deepme:deepme@localhost:5433/deepme  # docker compose의 개발 DB
 JWT_SECRET_KEY=your-strong-secret-key
 ```
 
 ### 3단계: 데이터베이스
 
 ```bash
+# 개발용 Postgres 16 실행(데이터는 볼륨 deepme-dev-db에 남는다. 지우려면 docker compose down -v)
+docker compose up -d --wait db
+
 # DB 마이그레이션 (새로운 DB)
 alembic upgrade head
 

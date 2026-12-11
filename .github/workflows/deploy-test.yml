@@ -36,7 +36,7 @@ jobs:
           [ -n "$sha" ] || { echo "배포할 커밋을 정하지 못했습니다"; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
-  # CI(테스트·마이그레이션 검사)를 통과해야 배포한다. develop에 PR 없이 push해도 여기서 막힌다.
+  # CI(lint·테스트·마이그레이션 검사)를 통과해야 배포한다. develop에 PR 없이 push해도 여기서 막힌다.
   ci:
     needs: target
     uses: ./.github/workflows/ci.yml
@@ -103,7 +103,7 @@ jobs:
           reason="결과: ${RESULT}. Actions 로그 ${RUN_URL} · VM \`journalctl -u deepme-test-migrate\`(마이그레이션) / \`-u deepme-test\`(앱)"
           if [ "$CI_RESULT" != success ]; then
             RESULT=failure
-            reason="CI(테스트·마이그레이션 검사) 결과: ${CI_RESULT}. Actions 로그 ${RUN_URL}"
+            reason="CI(lint·테스트·마이그레이션 검사) 결과: ${CI_RESULT}. Actions 로그 ${RUN_URL}"
           fi
           message="확인 못 함"
           author="확인 못 함"

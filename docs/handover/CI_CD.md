@@ -12,10 +12,15 @@ Oracle 배포는 CI를 통과한 커밋만 배포하지만, Render 테스트 배
 
 | Job | 내용 |
 |-----|------|
+| `lint` | `ruff check .`(ruff 0.17.6 고정, 규칙은 `pyproject.toml`) |
 | `test` | `pip install -r requirements.txt` → `pytest tests/ -v` |
 | `migrations` | Postgres 16 서비스 컨테이너 기동 → `alembic upgrade head` → `alembic check`(모델 ↔ 마이그레이션 드리프트 검사) |
 
-두 job 모두 `JWT_SECRET_KEY`/`JWT_REFRESH_SECRET`을 CI 전용 더미 값으로 주입합니다
+`lint`는 오류 규칙(E4·E7·E9·F)과 FastAPI 권장 패턴(`FAST`: 의존성은 `Annotated`로), async 안의 블로킹 호출(`ASYNC`),
+`datetime.utcnow()` 금지(`DTZ003`, 대신 `app.core.clock.utcnow()`)를 검사합니다. 로컬에서는 `uvx ruff@0.17.6 check .`로 같은 검사를 돌립니다.
+async 경로 안의 동기 DB 호출은 ruff가 잡지 못하므로 리뷰로 확인합니다.
+
+`test`·`migrations` job은 `JWT_SECRET_KEY`/`JWT_REFRESH_SECRET`을 CI 전용 더미 값으로 주입합니다
 (서버 시작 시 필수 검증 때문). `migrations` job은 실제 Postgres에 마이그레이션을
 끝까지 적용해보고, `alembic revision --autogenerate`가 추가로 뭔가를
 생성하려 하지 않는지(즉 SQLModel 정의와 마이그레이션 히스토리가 일치하는지)

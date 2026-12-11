@@ -2,7 +2,7 @@ import importlib
 import os
 import sys
 import types
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
+from app.core.clock import utcnow
 
 os.environ.setdefault("JWT_SECRET_KEY", "test_secret")
 os.environ.setdefault("JWT_REFRESH_SECRET", "test_refresh")
@@ -98,7 +99,7 @@ def _make_user_with_data(db: Session):
         jti=str(uuid4()),
         user_id=user.user_id,
         token_hash="hash",
-        expires_at=datetime.utcnow() + timedelta(days=1),
+        expires_at=utcnow() + timedelta(days=1),
     )
     db.add(step)
     db.add(card)
@@ -225,9 +226,9 @@ class TestSweepDueAccountDeletions:
 
         with Session(engine) as db:
             due_user = user_model.User(name="유예지남", email=f"{uuid4()}@example.com")
-            due_user.deletion_requested_at = datetime.utcnow() - timedelta(minutes=61)
+            due_user.deletion_requested_at = utcnow() - timedelta(minutes=61)
             not_due_user = user_model.User(name="유예남음", email=f"{uuid4()}@example.com")
-            not_due_user.deletion_requested_at = datetime.utcnow() - timedelta(minutes=1)
+            not_due_user.deletion_requested_at = utcnow() - timedelta(minutes=1)
             untouched_user = user_model.User(name="탈퇴안함", email=f"{uuid4()}@example.com")
             db.add(due_user)
             db.add(not_due_user)
@@ -259,7 +260,7 @@ class TestSweepDueAccountDeletions:
 
         with Session(engine) as db:
             user, session, _rating, step, *_rest = _make_user_with_data(db)
-            user.deletion_requested_at = datetime.utcnow() - timedelta(minutes=61)
+            user.deletion_requested_at = utcnow() - timedelta(minutes=61)
             db.add(user)
             db.commit()
             user_id, session_id, step_id = user.user_id, session.session_id, step.step_id
@@ -285,8 +286,8 @@ class TestSweepDueAccountDeletions:
         with Session(engine) as db:
             broken_user = user_model.User(name="문제유저", email=f"{uuid4()}@example.com")
             ok_user = user_model.User(name="정상유저", email=f"{uuid4()}@example.com")
-            broken_user.deletion_requested_at = datetime.utcnow() - timedelta(minutes=61)
-            ok_user.deletion_requested_at = datetime.utcnow() - timedelta(minutes=61)
+            broken_user.deletion_requested_at = utcnow() - timedelta(minutes=61)
+            ok_user.deletion_requested_at = utcnow() - timedelta(minutes=61)
             db.add(broken_user)
             db.add(ok_user)
             db.commit()
@@ -334,7 +335,7 @@ class TestDeleteMeEndpoint:
                 jti=str(uuid4()),
                 user_id=user.user_id,
                 token_hash="hash",
-                expires_at=datetime.utcnow() + timedelta(days=1),
+                expires_at=utcnow() + timedelta(days=1),
             )
             db.add(token)
             db.commit()
@@ -500,7 +501,7 @@ class TestDeleteMeEndpoint:
 
         with Session(engine) as db:
             user = db.get(user_model.User, user_id)
-            user.deletion_requested_at = datetime.utcnow() - timedelta(minutes=61)
+            user.deletion_requested_at = utcnow() - timedelta(minutes=61)
             db.add(user)
             db.commit()
 
@@ -557,7 +558,7 @@ class TestDeleteMeEndpoint:
 
 def _make_due_user(db: Session, name: str, minutes_ago: int = 61):
     user = user_model.User(name=name, email=f"{uuid4()}@example.com")
-    user.deletion_requested_at = datetime.utcnow() - timedelta(minutes=minutes_ago)
+    user.deletion_requested_at = utcnow() - timedelta(minutes=minutes_ago)
     db.add(user)
     db.commit()
     db.refresh(user)
@@ -687,10 +688,10 @@ class TestDeletionCompletedNotification:
                 second.user_id: second.deletion_requested_at,
             }
 
-        before = datetime.utcnow()
+        before = utcnow()
         with Session(engine) as db:
             deleted_count = account_deletion.sweep_due_account_deletions(db)
-        after = datetime.utcnow()
+        after = utcnow()
 
         assert deleted_count == 2
         assert len(notifications.completed) == 2

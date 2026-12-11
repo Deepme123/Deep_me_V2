@@ -103,7 +103,7 @@ from app.backend.services.ws_utils import (
 )
 from app.backend.services.web_test_user import resolve_emotion_user_id
 from app.backend.core.prompt_loader import get_judge_prompt, get_system_prompt, get_task_prompt
-from app.backend.services.convo_policy import is_activity_turn  # test patch point
+from app.backend.services.convo_policy import is_activity_turn  # noqa: F401 — test patch point
 from app.backend.services.close_policy import (
     CANCEL_CLOSE_STEP_TYPE,
     RESERVED_CONFIRM_CLOSE_TOKEN,  # 테스트가 emotion_ws 모듈을 통해 참조

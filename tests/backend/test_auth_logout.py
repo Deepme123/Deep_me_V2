@@ -1,7 +1,7 @@
 import importlib
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
+from app.core.clock import utcnow
 
 os.environ.setdefault("JWT_SECRET_KEY", "test_secret")
 os.environ.setdefault("JWT_REFRESH_SECRET", "test_refresh")
@@ -46,7 +47,7 @@ def _make_user_with_refresh_token(db: Session):
         jti=str(uuid4()),
         user_id=user.user_id,
         token_hash="hash",
-        expires_at=datetime.utcnow() + timedelta(days=1),
+        expires_at=utcnow() + timedelta(days=1),
     )
     db.add(token)
     db.commit()
