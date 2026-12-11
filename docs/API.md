@@ -65,22 +65,7 @@ Google Access 토큰으로 로그인합니다.
 
 ## 2. 감정 대화 REST (`/emotion`)
 
-### `POST /emotion/sessions`
-
-새 감정 세션을 생성합니다.
-
-**Headers:** `Authorization: Bearer {access_token}`
-
-**Response:**
-```json
-{
-  "session_id": "uuid",
-  "user_id": "uuid",
-  "started_at": "2026-01-01T00:00:00"
-}
-```
-
----
+세션 생성·대화 턴 저장·AI 응답은 WebSocket(`/ws/emotion`, 아래 3장)이 맡습니다. 예전 REST 경로 `POST /emotion/sessions`, `GET·POST /emotion/steps`, `POST /emotion/steps/generate`는 쓰는 클라이언트가 없고 2026-06부터 동작하지 않아 삭제했습니다(#127).
 
 ### `GET /emotion/sessions`
 
@@ -89,30 +74,6 @@ Google Access 토큰으로 로그인합니다.
 **Query:** `?limit=20&offset=0`
 
 **Response:** 세션 배열
-
----
-
-### `GET /emotion/steps`
-
-특정 세션의 대화 transcript를 조회합니다.
-
-**Query:** `?session_id={uuid}`
-
-**Response:** EmotionStep 배열 (step_order 오름차순)
-
----
-
-### `POST /emotion/steps/generate`
-
-스트리밍 없이 AI 응답을 생성합니다 (테스트/내부용).
-
-**Request:**
-```json
-{
-  "session_id": "uuid",
-  "user_input": "오늘 많이 힘들었어요"
-}
-```
 
 ---
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -19,6 +18,8 @@ from app.backend.services.task_recommend import (
     load_task_recommendation_context,
     persist_task_drafts,
 )
+from typing import Annotated
+from app.core.clock import utcnow
 
 router = APIRouter(prefix="/tasks", tags=["Tasks"])
 
@@ -26,8 +27,8 @@ router = APIRouter(prefix="/tasks", tags=["Tasks"])
 @router.post("/", response_model=Task)
 def create_task(
     task: Task,
-    db: Session = Depends(get_session),
-    user: User = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_session)],
+    user: Annotated[User, Depends(get_current_user)],
 ):
     task.user_id = user.user_id
     db.add(task)
@@ -38,8 +39,8 @@ def create_task(
 
 @router.get("/", response_model=list[Task])
 def get_all_tasks(
-    db: Session = Depends(get_session),
-    user: User = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_session)],
+    user: Annotated[User, Depends(get_current_user)],
 ):
     stmt = select(Task).where(Task.user_id == user.user_id)
     return db.exec(stmt).all()
@@ -48,8 +49,8 @@ def get_all_tasks(
 @router.get("/{task_id}", response_model=Task)
 def get_task(
     task_id: UUID,
-    db: Session = Depends(get_session),
-    user: User = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_session)],
+    user: Annotated[User, Depends(get_current_user)],
 ):
     task = db.get(Task, task_id)
     if not task or task.user_id != user.user_id:
@@ -61,8 +62,8 @@ def get_task(
 def update_task(
     task_id: UUID,
     updated: Task,
-    db: Session = Depends(get_session),
-    user: User = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_session)],
+    user: Annotated[User, Depends(get_current_user)],
 ):
     task = db.get(Task, task_id)
     if not task or task.user_id != user.user_id:
@@ -79,15 +80,15 @@ def update_task(
 @router.patch("/{task_id}/complete", response_model=Task)
 def complete_task(
     task_id: UUID,
-    db: Session = Depends(get_session),
-    user: User = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_session)],
+    user: Annotated[User, Depends(get_current_user)],
 ):
     task = db.get(Task, task_id)
     if not task or task.user_id != user.user_id:
         raise HTTPException(status_code=404, detail="Task not found")
 
     task.is_completed = True
-    task.completed_at = datetime.utcnow()
+    task.completed_at = utcnow()
     db.add(task)
     db.commit()
     db.refresh(task)
@@ -97,8 +98,8 @@ def complete_task(
 @router.delete("/{task_id}")
 def delete_task(
     task_id: UUID,
-    db: Session = Depends(get_session),
-    user: User = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_session)],
+    user: Annotated[User, Depends(get_current_user)],
 ):
     task = db.get(Task, task_id)
     if not task or task.user_id != user.user_id:
@@ -110,8 +111,8 @@ def delete_task(
 
 @router.post("/gpt", response_model=list[Task])
 def recommend_tasks_from_gpt(
-    db: Session = Depends(get_session),
-    user: User = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_session)],
+    user: Annotated[User, Depends(get_current_user)],
 ):
     try:
         drafts = recommend_task_drafts_from_prompt()
@@ -123,8 +124,8 @@ def recommend_tasks_from_gpt(
 @router.post("/gpt/by-session", response_model=list[Task], summary="세션 기반 GPT 과제 추천")
 def recommend_tasks_from_session(
     payload: TaskRecommendBySessionRequest,
-    db: Session = Depends(get_session),
-    user: User = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_session)],
+    user: Annotated[User, Depends(get_current_user)],
 ):
     try:
         context = load_task_recommendation_context(

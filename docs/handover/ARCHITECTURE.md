@@ -189,6 +189,10 @@ app/db/
 `ANALYZE_REQUIRED_TABLES = CORE_REQUIRED_TABLES + (analysiscard,)` 로 정의되어
 있으며, 시작 시 및 `/health/db`에서 이 테이블들의 존재 여부를 확인합니다.
 
+세션은 동기(SQLAlchemy `Session`)입니다. 라우트는 일반 `def`로 두면 FastAPI가 스레드풀에서 실행합니다. `async def` 라우트에서
+DB를 쓰면 `run_in_threadpool`(WS는 `ws_session_service.with_db`)로 넘깁니다. 이벤트 루프에서 바로 부르면 그 DB 왕복 동안 같은
+프로세스의 감정대화 스트리밍이 함께 멈춥니다(#126). ruff의 `ASYNC` 규칙은 세션 호출을 잡지 못해 리뷰로 확인합니다.
+
 ---
 
 ## 3. 감정 대화 WebSocket 흐름

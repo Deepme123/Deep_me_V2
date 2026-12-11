@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime
-from typing import Optional
+from typing import Optional, Annotated
 from uuid import UUID
 from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from sqlmodel import Session, select
@@ -27,6 +27,7 @@ from app.backend.core.tokens import (
     clear_refresh_cookie,
 )
 from app.core.auth import get_current_user
+from app.core.clock import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +118,23 @@ def _get_or_create_user(db: Session, *, email: str, name: str | None) -> User:
         db.commit()
         db.refresh(user)
     return user
+
+
+def _complete_login(
+    db: Session,
+    *,
+    email: str,
+    name: str | None,
+    response: Response,
+    user_agent: str | None,
+    ip: str | None,
+) -> AuthTokenModel:
+    """사용자 조회·생성과 토큰 발급(DB). 동기 세션이라 async 경로는 스레드풀에서 부른다(#126)."""
+    user = _get_or_create_user(db, email=email, name=name)
+    meta = issue_tokens_for_user(db, user, response, user_agent=user_agent, ip=ip)
+    _set_access_cookie_if_enabled(response, meta["access_token"])
+    return _build_auth_response(user, meta["access_token"])
+
 
 def _google_failure_level(status_code: int) -> int:
     # 5xx(Google 장애)와 429(호출 한도 초과)는 로그인 전체가 막히는 경우라 알림(ERROR)으로,
@@ -216,7 +234,7 @@ async def google_auth_callback(
     code: str,
     request: Request,
     response: Response,
-    db: Session = Depends(get_session),
+    db: Annotated[Session, Depends(get_session)],
 ):
     # code → access_token 교환
     google_client_id, google_client_secret = _get_google_oauth_config()
@@ -243,21 +261,15 @@ async def google_auth_callback(
         # userinfo 조회
         email, name = await _fetch_userinfo_with_access_token(http, g_access_token)
 
-    user = _get_or_create_user(db, email=email, name=name)
-
-    # AT/RT 발급(+ RT 쿠키 세팅)
-    meta = issue_tokens_for_user(
+    return await run_in_threadpool(
+        _complete_login,
         db,
-        user,
-        response,
+        email=email,
+        name=name,
+        response=response,
         user_agent=request.headers.get("user-agent"),
         ip=request.client.host if request.client else None,
     )
-
-    # 필요 시 AT를 쿠키로도 내려줌(선택)
-    _set_access_cookie_if_enabled(response, meta["access_token"])
-
-    return _build_auth_response(user, meta["access_token"])
 
 # ──────────────────────────────────────────────────────────────────────────────
 # 2) POST 기반 (모바일/SPA 권장: id_token)
@@ -267,7 +279,7 @@ async def auth_with_google(
     body: GoogleIdTokenReq,
     request: Request,
     response: Response,
-    db: Session = Depends(get_session),
+    db: Annotated[Session, Depends(get_session)],
 ):
     google_client_id, _google_client_secret = _get_google_oauth_config()
     async with httpx.AsyncClient() as http:
@@ -276,17 +288,15 @@ async def auth_with_google(
             body.id_token,
             google_client_id=google_client_id,
         )
-    user = _get_or_create_user(db, email=email, name=name)
-
-    meta = issue_tokens_for_user(
+    return await run_in_threadpool(
+        _complete_login,
         db,
-        user,
-        response,
+        email=email,
+        name=name,
+        response=response,
         user_agent=request.headers.get("user-agent"),
         ip=request.client.host if request.client else None,
     )
-    _set_access_cookie_if_enabled(response, meta["access_token"])
-    return _build_auth_response(user, meta["access_token"])
 
 # (선택) access_token 경로
 @auth_router.post("/auth/google/access", response_model=AuthTokenModel, tags=["auth"])
@@ -294,21 +304,19 @@ async def auth_with_google_access(
     body: GoogleAccessTokenReq,
     request: Request,
     response: Response,
-    db: Session = Depends(get_session),
+    db: Annotated[Session, Depends(get_session)],
 ):
     async with httpx.AsyncClient() as http:
         email, name = await _fetch_userinfo_with_access_token(http, body.access_token)
-    user = _get_or_create_user(db, email=email, name=name)
-
-    meta = issue_tokens_for_user(
+    return await run_in_threadpool(
+        _complete_login,
         db,
-        user,
-        response,
+        email=email,
+        name=name,
+        response=response,
         user_agent=request.headers.get("user-agent"),
         ip=request.client.host if request.client else None,
     )
-    _set_access_cookie_if_enabled(response, meta["access_token"])
-    return _build_auth_response(user, meta["access_token"])
 
 # ──────────────────────────────────────────────────────────────────────────────
 # 로그아웃 (쿠키 사용 시)
@@ -316,8 +324,8 @@ async def auth_with_google_access(
 @auth_router.get("/auth/logout", tags=["auth"])
 def logout(
     response: Response,
-    db: Session = Depends(get_session),
-    current_user_id: str = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_session)],
+    current_user_id: Annotated[str, Depends(get_current_user)],
 ):
     """
     현재 사용자 모든 RT 무효화 + 쿠키 제거
@@ -328,7 +336,7 @@ def logout(
             RefreshToken.revoked_at.is_(None),
         )
     ):
-        row.revoked_at = datetime.utcnow()
+        row.revoked_at = utcnow()
     db.commit()
 
     clear_refresh_cookie(response)
@@ -339,10 +347,10 @@ def logout(
 # Refresh Token rotation (POST /auth/refresh)
 # ──────────────────────────────────────────────────────────────────────────────
 @auth_router.post("/auth/refresh", response_model=RefreshResponse, tags=["auth"])
-async def refresh_token_endpoint(
+def refresh_token_endpoint(
     request: Request,
     response: Response,
-    db: Session = Depends(get_session),
+    db: Annotated[Session, Depends(get_session)],
 ):
     """
     Refresh access token via secure RT rotation.
@@ -350,7 +358,7 @@ async def refresh_token_endpoint(
     - Detects reuse and revokes sibling tokens
     - Rotates RT and issues short-lived access token
     """
-    data = await refresh_tokens(
+    data = refresh_tokens(
         request=request,
         response=response,
         db=db,

@@ -40,7 +40,7 @@ def _env_label() -> str:
 
 
 def _fmt(dt: datetime) -> str:
-    # 탈퇴 관련 시각은 모두 naive UTC(datetime.utcnow())로 저장된다.
+    # 탈퇴 관련 시각은 모두 naive UTC(app.core.clock.utcnow())로 저장된다.
     return dt.strftime("%Y-%m-%d %H:%M UTC")
 
 
