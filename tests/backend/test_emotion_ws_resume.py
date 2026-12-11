@@ -9,7 +9,6 @@ import os
 import sys
 import threading
 from contextlib import contextmanager
-from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -18,6 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
+from app.core.clock import utcnow
 
 os.environ.setdefault("JWT_SECRET_KEY", "test-ws-resume-secret")
 os.environ.setdefault("JWT_REFRESH_SECRET", "test-ws-resume-refresh")
@@ -48,9 +48,9 @@ def _add_user(db: Session) -> UUID:
 
 
 def _add_session(db: Session, user_id: UUID, *, user_turns: int, ended: bool = False) -> UUID:
-    session = EmotionSession(user_id=user_id, started_at=datetime.utcnow())
+    session = EmotionSession(user_id=user_id, started_at=utcnow())
     if ended:
-        session.ended_at = datetime.utcnow()
+        session.ended_at = utcnow()
     db.add(session)
     db.commit()
     db.refresh(session)
@@ -240,7 +240,7 @@ def test_turn_on_session_closed_by_previous_connection_replays_close(ws_app, mon
         # 이어 붙은 뒤, 이전 연결의 끝인사 턴이 세션을 닫았다.
         with Session(engine) as db:
             session = db.get(EmotionSession, session_id)
-            session.ended_at = datetime.utcnow()
+            session.ended_at = utcnow()
             db.add(session)
             db.commit()
         ws.send_json({"type": "message", "text": "다시 왔어"})
@@ -350,7 +350,7 @@ def test_load_latest_analysis_card_returns_latest_meaningful_card(ws_app, monkey
     with Session(engine) as db:
         session_id = _add_session(db, user_id, user_turns=1)
         empty_session = _add_session(db, user_id, user_turns=1)
-        now = datetime.utcnow()
+        now = utcnow()
         db.add(analyze_models.AnalysisCard(session_id=session_id, summary="요약", created_at=now))
         db.add(analyze_models.AnalysisCard(session_id=empty_session, created_at=now + timedelta(seconds=1)))
         db.commit()

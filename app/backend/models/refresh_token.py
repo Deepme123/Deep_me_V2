@@ -5,6 +5,7 @@ from typing import Optional
 from uuid import UUID
 
 from sqlmodel import SQLModel, Field
+from app.core.clock import utcnow
 
 
 class RefreshToken(SQLModel, table=True):
@@ -18,7 +19,7 @@ class RefreshToken(SQLModel, table=True):
     user_id: UUID = Field(index=True, foreign_key="user.user_id")
     token_hash: str = Field(nullable=False)
 
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utcnow)
     expires_at: datetime
     revoked_at: Optional[datetime] = None
     replaced_by: Optional[str] = None

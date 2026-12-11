@@ -80,6 +80,8 @@ Google Access 토큰으로 로그인합니다 (userinfo 엔드포인트 조회, 
 
 ## 2. 감정 대화 REST (`/emotion`)
 
+세션 생성·대화 턴 저장·AI 응답은 WebSocket(`/ws/emotion`, 아래 3장)이 맡습니다. 예전 REST 경로 `POST /emotion/sessions`, `GET·POST /emotion/steps`, `POST /emotion/steps/generate`는 쓰는 클라이언트가 없고 2026-06부터 동작하지 않아 삭제했습니다(#127).
+
 모든 엔드포인트는 `Authorization: Bearer {token}` 인증이 필요합니다. 단,
 환경변수 `EMOTION_NO_AUTH_WEB_TEST=true`로 설정된 경우에만 토큰 없이도
 결정론적인 웹 테스트용 익명 유저(`WEB_TEST_USER_EMAIL`)로 폴백합니다
@@ -115,56 +117,6 @@ Google Access 토큰으로 로그인합니다 (userinfo 엔드포인트 조회, 
 ### `GET /emotion/sessions/{session_id}`
 
 세션 한 건을 조회합니다. 다른 유저 소유면 `404`.
-
----
-
-### `GET /emotion/steps`
-
-특정 세션의 대화 transcript를 조회합니다.
-
-**Query:** `?session_id={uuid}&limit=50&offset=0`
-
-**Response:** EmotionStep 배열 (step_order 오름차순)
-
----
-
-### `POST /emotion/sessions`
-
-새 감정 세션을 생성합니다 (내부/테스트용 — 실제 세션 오픈은 WebSocket 연결
-시 서버가 자동으로 처리합니다. 아래 3장 참조).
-
----
-
-### `POST /emotion/steps`
-
-대화 스텝을 수동으로 저장합니다 (내부/테스트용).
-
-**Request:**
-```json
-{
-  "session_id": "uuid",
-  "step_order": 1,
-  "step_type": "user",
-  "user_input": "오늘 많이 힘들었어요",
-  "gpt_response": ""
-}
-```
-
----
-
-### `POST /emotion/steps/generate`
-
-스트리밍 없이 AI 응답을 생성하고 DB에 저장합니다 (테스트/내부용). 액티비티
-턴으로 판정되면 태스크 프롬프트가 함께 적용되고 마커 스텝이 추가됩니다.
-
-**Request:**
-```json
-{
-  "session_id": "uuid",
-  "step_type": "user",
-  "user_input": "오늘 많이 힘들었어요"
-}
-```
 
 ---
 
