@@ -1,5 +1,6 @@
 import pytest
 
+from app.backend.core import runtime_env
 from app.backend.core.runtime_env import is_local_runtime, is_test_runtime, runtime_env_label
 
 TEST_SERVICE_ID = "srv-d9j0musm0tmc73a7ntv0"
@@ -27,6 +28,7 @@ PROD_SERVICE_ID = "srv-d267fau3jp1c73cmcr1g"
     ],
 )
 def test_runtime_decision_table(monkeypatch, app_env, service_id, service_name, expected_local, expected_test):
+    monkeypatch.delenv("DEPLOY_ENV", raising=False)
     for key, value in (
         ("APP_ENV", app_env),
         ("RENDER_SERVICE_ID", service_id),
@@ -59,6 +61,7 @@ def test_runtime_decision_table(monkeypatch, app_env, service_id, service_name, 
     ],
 )
 def test_runtime_env_label_table(monkeypatch, service_id, service_name, expected):
+    monkeypatch.delenv("DEPLOY_ENV", raising=False)
     for key, value in (("RENDER_SERVICE_ID", service_id), ("RENDER_SERVICE_NAME", service_name)):
         if value is None:
             monkeypatch.delenv(key, raising=False)
@@ -66,3 +69,65 @@ def test_runtime_env_label_table(monkeypatch, service_id, service_name, expected
             monkeypatch.setenv(key, value)
 
     assert runtime_env_label() == expected
+
+
+# (DEPLOY_ENV, APP_ENV, RENDER_SERVICE_NAME) -> (is_test_runtime, runtime_env_label).
+# Render 밖 서버는 DEPLOY_ENV로 밝히고, 값이 있으면 Render 판별보다 우선한다.
+@pytest.mark.parametrize(
+    "deploy_env, app_env, service_name, expected_test, expected_label",
+    [
+        ("test", None, None, True, "테스트 서버"),
+        ("TEST", None, None, True, "테스트 서버"),
+        (" test ", None, None, True, "테스트 서버"),
+        ("prod", None, None, False, "운영 서버"),
+        ("prod", None, "Deep_me_test_server", False, "운영 서버"),
+        ("test", None, "Deep_me_V2", True, "테스트 서버"),
+        ("prod", "development", None, True, "운영 서버"),
+        ("staging", None, "Deep_me_test_server", True, "테스트 서버"),
+        ("staging", None, None, False, "local"),
+        ("", None, "Deep_me_V2", False, "운영 서버"),
+    ],
+)
+def test_deploy_env_table(monkeypatch, deploy_env, app_env, service_name, expected_test, expected_label):
+    monkeypatch.delenv("RENDER_SERVICE_ID", raising=False)
+    for key, value in (
+        ("DEPLOY_ENV", deploy_env),
+        ("APP_ENV", app_env),
+        ("RENDER_SERVICE_NAME", service_name),
+    ):
+        if value is None:
+            monkeypatch.delenv(key, raising=False)
+        else:
+            monkeypatch.setenv(key, value)
+
+    assert is_test_runtime() is expected_test
+    assert runtime_env_label() == expected_label
+
+
+def test_deploy_env_prod_wins_over_test_service_id(monkeypatch):
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.delenv("RENDER_SERVICE_NAME", raising=False)
+    monkeypatch.setenv("DEPLOY_ENV", "prod")
+    monkeypatch.setenv("RENDER_SERVICE_ID", TEST_SERVICE_ID)
+
+    assert is_test_runtime() is False
+    assert runtime_env_label() == "운영 서버"
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({"APP_ENV": "development"}, True),  # 로컬
+        ({"DEPLOY_ENV": "test"}, True),  # Oracle 테스트 서버
+        ({"RENDER_SERVICE_NAME": "Deep_me_test_server"}, True),  # Render 테스트 서버
+        ({"RENDER_SERVICE_ID": "srv-d267fau3jp1c73cmcr1g"}, False),  # Render 운영
+        ({"DEPLOY_ENV": "prod"}, False),
+        ({}, False),  # 아무 표시 없는 배포 환경은 운영으로 본다
+    ],
+)
+def test_api_docs_enabled_only_on_local_and_test(monkeypatch, env, expected):
+    for key in ("APP_ENV", "DEPLOY_ENV", "RENDER_SERVICE_ID", "RENDER_SERVICE_NAME"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    assert runtime_env.api_docs_enabled() is expected

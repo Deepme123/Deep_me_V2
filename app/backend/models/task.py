@@ -2,6 +2,7 @@ from sqlmodel import SQLModel, Field
 from uuid import UUID, uuid4
 from datetime import datetime
 from typing import Optional
+from app.core.clock import utcnow
 
 class Task(SQLModel, table=True):
     task_id: UUID = Field(default_factory=uuid4, primary_key=True)
@@ -9,5 +10,5 @@ class Task(SQLModel, table=True):
     title: str
     description: Optional[str] = None
     is_completed: bool = False
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utcnow)
     completed_at: Optional[datetime] = None

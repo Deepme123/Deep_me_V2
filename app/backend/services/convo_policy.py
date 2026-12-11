@@ -4,12 +4,12 @@ from __future__ import annotations
 import os
 from typing import List
 from uuid import UUID
-from datetime import datetime
 
 from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app.core.models.emotion import EmotionStep
+from app.core.clock import utcnow
 
 # 정책 상수
 ACTIVITY_STEP_TYPE = os.getenv("ACTIVITY_STEP_TYPE", "activity_suggest")
@@ -86,7 +86,7 @@ def mark_activity_injected(db: Session, session_id: UUID) -> None:
         step_type=ACTIVITY_STEP_TYPE,   # "activity_suggest"
         user_input="",
         gpt_response="",
-        created_at=datetime.utcnow(),
+        created_at=utcnow(),
         insight_tag=None,
     )
     db.add(marker)

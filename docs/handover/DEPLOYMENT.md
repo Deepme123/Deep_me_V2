@@ -4,7 +4,8 @@
 
 ## 1. 배포 환경
 
-현재 **Render** 플랫폼을 사용합니다.
+현재 운영은 **Render**, 테스트는 **Oracle Cloud VM**(`https://api-test.deepme.site`)입니다.
+테스트 서버 구성·배포·VM 설정은 `deploy/oracle-test/README.md`를 봅니다(운영 DB와 분리된 자체 Postgres).
 
 | 항목 | 값 |
 |------|-----|
@@ -22,7 +23,7 @@
 
 ```env
 LLM_PROVIDER=openai              # openai | anthropic
-LLM_MODEL=gpt-4o-mini            # 미설정 시 코드 기본값(gpt-5.4-mini-2026-03-17)으로 폴백
+LLM_MODEL=gpt-6-luna             # 미설정 시 코드 기본값 DEFAULT_LLM_MODEL(gpt-6-luna)로 폴백. 배포 서버는 지정
 LLM_TEMPERATURE=0.7
 LLM_MAX_TOKENS=800
 LLM_TIMEOUT_SEC=60
@@ -34,14 +35,15 @@ OPENAI_ORG_ID=                   # 선택
 OPENAI_PROJECT=                  # 선택
 
 ANTHROPIC_API_KEY=               # Anthropic 전환 시 필수
-NEED_CARD_MODEL=gpt-4.1-mini     # 욕구분석 모델 개별 지정 (선택, LLM_MODEL의 레거시 오버라이드 이름)
+NEED_CARD_MODEL=                 # 욕구분석 모델의 옛 이름. LLM_MODEL이 없을 때만 쓰인다(LLM_MODEL이 우선)
 ```
 
-`app/core/llm_settings.get_llm_settings()`가 세 서비스(backend/analyze/desire)
-공용 로더입니다. `LLM_MODEL`이 비어 있으면 각 서비스가 자체 `model_default`
-인자값으로 폴백하는데, 현재 코드 기준 세 서비스 모두 `gpt-5.4-mini-2026-03-17`로
-동일합니다. `.env.example`의 `gpt-4o-mini`는 예시값일 뿐, 실제로 값을 넣지
-않으면 저 폴백값이 쓰입니다.
+`app/core/llm_settings.get_llm_settings()`가 모든 LLM 호출(감정대화·분석 카드·욕구 분석·태스크)의
+공용 로더입니다. 모델은 `LLM_MODEL` → (욕구 분석만) `NEED_CARD_MODEL` → 코드 기본값 `DEFAULT_LLM_MODEL`
+(`app/core/llm_settings.py`, 현재 `gpt-6-luna`) 순으로 정합니다. 판단기는 `JUDGE_MODEL`이 없으면 감정대화 모델을 씁니다.
+기본값을 바꿀 때는 `DEFAULT_LLM_MODEL` 한 곳만 고칩니다.
+서버가 시작할 때 기능별 실제 모델을 한 줄로 남기므로(`LLM models | provider=… chat=… card=… desire=… task=… judge=…`),
+`LLM_MODEL`을 빠뜨렸는지 로그로 확인할 수 있습니다.
 
 ### 2.2 데이터베이스
 
@@ -112,6 +114,7 @@ ACTIVITY_STEP_TYPE=activity_suggest   # 액티비티 제안 마커 스텝의 ste
 CANCEL_CLOSE_STEP_TYPE=              # cancel_close 마커 스텝의 step_type 값 (close_policy.py 기본값 사용)
 EMOTION_NO_AUTH_WEB_TEST=false     # true면 토큰 없이도 웹 테스트용 익명 유저로 처리 허용 (APP_ENV가 development/local일 때만 실제로 동작함. Render 테스트 서비스도 예외 없음. 아래 APP_ENV 참조)
 APP_ENV=production                 # development/local일 때만 EMOTION_NO_AUTH_WEB_TEST 우회가 활성화됨. 배포 환경에서는 절대 development/local로 두지 말 것
+DEPLOY_ENV=                        # Render 밖 서버의 배포 환경(test|prod). 값이 있으면 Render 서비스 ID/이름 판별보다 우선(runtime_env.py). Oracle 테스트 VM은 test
 WEB_TEST_USER_EMAIL=webtest@local  # 위 옵션 켰을 때 사용할 익명 유저 이메일
 WEB_TEST_USER_NAME=Web Test User
 LEAK_GUARD_NGRAM=20                # 시스템 프롬프트 유출 방지 필터의 n-gram 크기
@@ -198,7 +201,7 @@ Render 대시보드에서 상태를 직접 확인하라는 알림으로 대체�
 | 항목 | 로컬 | 운영 |
 |------|------|------|
 | `SECURE_COOKIE` | false | true |
-| `DATABASE_URL` | localhost PostgreSQL | Render/Neon |
+| `DATABASE_URL` | localhost PostgreSQL(`docker compose`, 5433) | Render/Neon |
 | `CORS_ALLOW_ORIGINS` | localhost 포함 | 운영 도메인만 |
 | `JWT_SECRET_KEY` | 개발용 (약한 키) | 강력한 랜덤 키 |
 | HTTPS | 없음 | 필수 |

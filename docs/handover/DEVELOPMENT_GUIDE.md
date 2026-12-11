@@ -6,8 +6,9 @@
 
 | 항목 | 버전 |
 |------|------|
-| Python | 3.11+ |
-| PostgreSQL | 14+ |
+| Python | 3.11(CI·Oracle 테스트 서버와 같음. 레포 루트 `.python-version`은 Render가 운영 버전으로 읽으므로 두지 않음) |
+| PostgreSQL | 16(`docker compose`의 개발 DB, CI·Oracle 테스트 서버와 같음) |
+| Docker | 개발 DB 실행용 |
 | Flutter SDK | 3.0+ (프론트엔드, `frontend/` 별도 레포 — FRONTEND.md 참조) |
 
 ---
@@ -24,9 +25,10 @@ cd Deep_me_V2
 ### 2.2 Python 가상환경
 
 ```bash
-python -m venv .venv
+uv venv --python 3.11            # 3.11이 없으면 uv가 받아서 쓴다
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+uv pip install -r requirements.txt
+# uv 없이: python3.11 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
 ```
 
 ### 2.3 환경변수 설정
@@ -39,7 +41,7 @@ cp .env.example .env
 
 ```env
 OPENAI_API_KEY=sk-...
-DATABASE_URL=postgresql+psycopg2://postgres:password@localhost:5432/deepme
+DATABASE_URL=postgresql+psycopg2://deepme:deepme@localhost:5433/deepme  # docker compose의 개발 DB
 
 # 로컬 개발 시 쿠키 설정
 SECURE_COOKIE=false
@@ -48,8 +50,8 @@ SECURE_COOKIE=false
 ### 2.4 DB 생성 및 마이그레이션
 
 ```bash
-# PostgreSQL에서 DB 생성 (psql 또는 PgAdmin)
-createdb deepme
+# 개발용 Postgres 16 실행(DB deepme가 만들어져 있다. 데이터는 볼륨 deepme-dev-db에 남고, 지우려면 docker compose down -v)
+docker compose up -d --wait db
 
 # 마이그레이션 적용
 alembic upgrade head
@@ -82,8 +84,8 @@ flutter run                # 연결된 기기/에뮬레이터에서 실행
 | `http://localhost:8000/health` | API 서버 헬스체크 |
 | `http://localhost:8000/health/db` | DB 연결 확인 |
 | `http://localhost:8000/health/llm` | LLM 연결 확인 |
-| `http://localhost:8000/docs` | FastAPI 자동 생성 Swagger UI |
-| `http://localhost:8000/redoc` | ReDoc API 문서 |
+| `http://localhost:8000/docs` | FastAPI 자동 생성 Swagger UI(로컬 `APP_ENV=development|local`·테스트 서버만. 운영은 꺼짐) |
+| `http://localhost:8000/redoc` | ReDoc API 문서(로컬·테스트 서버만. 운영은 꺼짐) |
 
 > 과거에 있던 `/demo/emotion-analysis`(서버 렌더링 QA 데모)는 제거되었습니다.
 
@@ -252,7 +254,7 @@ curl http://localhost:8000/health/llm
 ```
 sqlalchemy.exc.OperationalError: could not connect to server
 ```
-→ PostgreSQL 서비스 실행 중인지 확인: `pg_isready`  
+→ 개발 DB가 떠 있는지 확인: `docker compose ps`(없으면 `docker compose up -d --wait db`)  
 → `DATABASE_URL` 환경변수 값 확인  
 → DB 이름과 사용자 권한 확인
 

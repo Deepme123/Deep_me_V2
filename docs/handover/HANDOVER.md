@@ -90,7 +90,7 @@ uvicorn app.main:app --reload
 
 **접속 주소:**
 - API 서버: http://localhost:8000
-- Swagger UI: http://localhost:8000/docs
+- Swagger UI: http://localhost:8000/docs (로컬 `APP_ENV=development|local`·테스트 서버만. 운영은 `/docs`·`/redoc`·`/openapi.json`을 끔 — `runtime_env.api_docs_enabled`)
 
 프론트엔드(Flutter)는 별도 레포를 `frontend/`에 클론한 뒤 `flutter pub get && flutter run`으로
 실행합니다. 자세한 내용은 `FRONTEND.md` 참조.
@@ -144,8 +144,9 @@ uvicorn app.main:app --reload
 5. **환경변수 `JWT_SECRET_KEY`/`JWT_REFRESH_SECRET`**: 미설정 시 서버 시작 자체가 실패합니다 (의도된 동작).
 
 6. **LLM 기본 모델**: `LLM_MODEL` 환경변수를 설정하지 않으면 코드 기본값
-   `gpt-5.4-mini-2026-03-17`로 폴백합니다. 욕구 분석(desire)은 레거시 이름
-   `NEED_CARD_MODEL`로 별도 모델을 지정할 수 있습니다.
+   `DEFAULT_LLM_MODEL`(`app/core/llm_settings.py`, 현재 `gpt-6-luna`)로 폴백합니다. 욕구 분석(desire)의
+   레거시 이름 `NEED_CARD_MODEL`은 `LLM_MODEL`이 없을 때만 쓰입니다. 서버 시작 로그의 `LLM models | …`
+   한 줄로 기능별 실제 모델을 확인할 수 있습니다.
 
 7. **프론트엔드는 Flutter 모바일 앱**입니다 (React/Vite 웹 UI 계획은 폐기됨).
    `frontend/lib/core/config/api_config.dart`에 백엔드 URL이 하드코딩되어

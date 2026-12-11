@@ -1,0 +1,134 @@
+name: Deploy test (Oracle)
+
+# develop을 Oracle 테스트 서버(api-test.deepme.site)에 배포한다. 설정은 deploy/oracle-test/README.md.
+on:
+  push:
+    branches: [develop]
+    # 문서만 바뀐 push는 배포하지 않는다(/webhook/github의 is_docs_only_push와 같은 기준).
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+  workflow_dispatch:
+
+# 배포가 겹치지 않게 하되, 마이그레이션 도중 끊기지 않도록 진행 중인 배포는 취소하지 않는다.
+concurrency:
+  group: deploy-test
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # 검사하고 배포할 커밋. push는 그 커밋, 수동 실행은 실행 시점의 develop.
+  target:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - id: resolve
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PUSHED: ${{ github.sha }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          if [ "$EVENT" = push ]; then sha="$PUSHED"; else sha=$(git ls-remote "$REPO_URL" refs/heads/develop | cut -f1); fi
+          [ -n "$sha" ] || { echo "배포할 커밋을 정하지 못했습니다"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  # CI(lint·테스트·마이그레이션 검사)를 통과해야 배포한다. develop에 PR 없이 push해도 여기서 막힌다.
+  ci:
+    needs: target
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.target.outputs.sha }}
+
+  deploy:
+    needs: [target, ci]
+    # CI가 실패해도 이 잡은 돌려서 "배포하지 않음"을 알린다. 배포 단계는 CI 통과일 때만 돈다.
+    if: ${{ !cancelled() && needs.target.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HOST: api-test.deepme.site
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL_TEST }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: deploy/oracle-test
+
+      - name: Deploy over SSH
+        id: deploy
+        if: needs.ci.result == 'success'
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.ORACLE_TEST_SSH_KEY }}
+          TARGET_SHA: ${{ needs.target.outputs.sha }}
+        run: |
+          if [ -z "$SSH_KEY" ]; then echo "ORACLE_TEST_SSH_KEY secret이 없습니다"; exit 1; fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          # 서버의 강제 명령은 deploy.sh만 실행하고, 보낸 명령 문자열을 인자 하나로 넘긴다. CI를 통과한 커밋을 보낸다.
+          # 실패해도 배포한 커밋을 알림에 싣도록 종료 코드는 ssh 것을 따로 잡아 마지막에 돌려준다.
+          set +e
+          ssh -T -i ~/.ssh/deploy_key \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=deploy/oracle-test/known_hosts \
+            "deploy@$HOST" "$TARGET_SHA" | tee deploy.log
+          status=${PIPESTATUS[0]}
+          set -e
+          sha=$(sed -n 's/^DEPLOYED_SHA=\([0-9a-f]\{40\}\)$/\1/p' deploy.log | tail -1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          exit "$status"
+
+      - name: Notify Discord
+        if: always() && env.DISCORD_WEBHOOK_URL != ''
+        # 알림이 실패해도 배포 결과는 바꾸지 않는다.
+        continue-on-error: true
+        env:
+          RESULT: ${{ job.status }}
+          CI_RESULT: ${{ needs.ci.result }}
+          # 배포 전에 멈추면 VM이 배포한 커밋이 없으므로 검사 대상 커밋을 쓴다.
+          DEPLOYED_SHA: ${{ steps.deploy.outputs.sha || needs.target.outputs.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          # Render 테스트 서비스가 남아 있는 동안은 같은 push에 두 알림이 오므로 구분한다. 끄고 나면 "테스트"로 바꾼다.
+          ENV_LABEL: 테스트·Oracle
+        # 형식은 운영 서버의 Render 배포 알림(app/backend/services/deploy_discord.py)과 같고, 설명 문장(description)은 성공·실패 모두 뺐다(실패 이유는 '오류' 칸).
+        run: |
+          short="${DEPLOYED_SHA:0:7}"
+          reason="결과: ${RESULT}. Actions 로그 ${RUN_URL} · VM \`journalctl -u deepme-test-migrate\`(마이그레이션) / \`-u deepme-test\`(앱)"
+          if [ "$CI_RESULT" != success ]; then
+            RESULT=failure
+            reason="CI(lint·테스트·마이그레이션 검사) 결과: ${CI_RESULT}. Actions 로그 ${RUN_URL}"
+          fi
+          message="확인 못 함"
+          author="확인 못 함"
+          # Render 알림처럼 커밋 메시지는 첫 줄, 작성자는 GitHub 계정 이름(없으면 git 이름). API가 실패하면 "확인 못 함"으로 둔다.
+          if [ -n "$DEPLOYED_SHA" ] && commit_json=$(gh api "repos/$REPO/commits/$DEPLOYED_SHA" 2>/dev/null); then
+            message=$(jq -r '.commit.message | split("\n")[0]' <<<"$commit_json")
+            author=$(jq -r '.author.login // .commit.author.name' <<<"$commit_json")
+          fi
+          now=$(date -u +"%Y-%m-%d %H:%M UTC")
+          jq -n --arg result "$RESULT" --arg env "$ENV_LABEL" --arg short "${short:-unknown}" \
+            --arg message "$message" --arg author "$author" --arg now "$now" --arg reason "$reason" '
+            ([{name: "커밋", value: "`\($short)` — \($message[0:100])", inline: false},
+              {name: "작성자", value: $author, inline: true},
+              {name: "시각", value: $now, inline: true}]) as $base
+            | if $result == "success" then
+                {embeds: [{
+                  title: "✅ [\($env)] 배포 성공",
+                  color: 5763719,
+                  fields: ($base + [{name: "🔗 배포 URL", value: "https://api-test.deepme.site", inline: false}]),
+                  footer: {text: "Deep Me Deploy Bot"}}]}
+              else
+                {embeds: [{
+                  title: "❌ [\($env)] 배포 실패",
+                  color: 15548997,
+                  fields: ($base + [{name: "오류", value: $reason, inline: false}]),
+                  footer: {text: "Deep Me Deploy Bot"}}]}
+              end' \
+            | curl -fsS -H "Content-Type: application/json" -d @- "$DISCORD_WEBHOOK_URL" >/dev/null

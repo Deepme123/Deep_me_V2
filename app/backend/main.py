@@ -10,7 +10,9 @@ from app.backend.core.logging_config import setup_logging
 from app.db.session import get_engine, ANALYZE_REQUIRED_TABLES
 from app.db.health import check_db_tables, health_db_response
 from app.backend.core.rate_limit import limiter as rate_limiter, RATELIMIT_ENABLED
+from app.backend.core.runtime_env import api_docs_enabled
 from app.backend.core.deletion_scheduler import start_scheduler, shutdown_scheduler
+from app.core.llm.providers import llm_models_summary
 
 # 모델 모듈 임포트(테이블 등록 보장용)
 from app.core.models import emotion as _m_emotion  # noqa: F401
@@ -27,9 +29,13 @@ from app.backend.routers import deploy_webhook
 setup_logging()
 logger = logging.getLogger(__name__)
 
+_API_DOCS = api_docs_enabled()
 app = FastAPI(
     title="DEEPME Backend",
     version=os.getenv("APP_VERSION", "0.1.0"),
+    docs_url="/docs" if _API_DOCS else None,
+    redoc_url="/redoc" if _API_DOCS else None,
+    openapi_url="/openapi.json" if _API_DOCS else None,
 )
 
 # Rate Limiting
@@ -70,17 +76,25 @@ app.include_router(deploy_webhook.router)
 
 
 @app.middleware("http")
-async def add_charset_for_json(request: Request, call_next) -> Response:
+async def add_response_headers(request: Request, call_next) -> Response:
     resp = await call_next(request)
     ct = resp.headers.get("content-type", "")
     if ct.startswith("application/json") and "charset" not in ct.lower():
         resp.headers["content-type"] = "application/json; charset=utf-8"
+    # 운영·테스트 모두 HTTPS 앞단(Render·Caddy) 뒤에 있다. 브라우저는 HTTP 응답의 HSTS를 무시한다.
+    resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     return resp
 
 
 @app.on_event("startup")
 def validate_required_tables() -> None:
     check_db_tables(get_engine(), ANALYZE_REQUIRED_TABLES, "core+analyze")
+
+
+@app.on_event("startup")
+def _log_llm_models() -> None:
+    logger.info(llm_models_summary())
 
 
 @app.on_event("startup")

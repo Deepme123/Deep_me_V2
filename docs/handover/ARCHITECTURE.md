@@ -189,6 +189,10 @@ app/db/
 `ANALYZE_REQUIRED_TABLES = CORE_REQUIRED_TABLES + (analysiscard,)` 로 정의되어
 있으며, 시작 시 및 `/health/db`에서 이 테이블들의 존재 여부를 확인합니다.
 
+세션은 동기(SQLAlchemy `Session`)입니다. 라우트는 일반 `def`로 두면 FastAPI가 스레드풀에서 실행합니다. `async def` 라우트에서
+DB를 쓰면 `run_in_threadpool`(WS는 `ws_session_service.with_db`)로 넘깁니다. 이벤트 루프에서 바로 부르면 그 DB 왕복 동안 같은
+프로세스의 감정대화 스트리밍이 함께 멈춥니다(#126). ruff의 `ASYNC` 규칙은 세션 호출을 잡지 못해 리뷰로 확인합니다.
+
 ---
 
 ## 3. 감정 대화 WebSocket 흐름
@@ -349,12 +353,11 @@ async for chunk in provider.stream_chat(messages, ...):
 
 환경변수 `LLM_PROVIDER=anthropic`으로 전환 가능. 코드 변경 불필요.
 
-모델명(`LLM_MODEL`)이 환경변수로 설정되지 않은 경우, backend/analyze/desire
-세 서비스 모두 `app/core/llm_settings.get_llm_settings()`를 통해 각자의
-`model_default` 인자값(현재 코드 기준 `gpt-5.4-mini-2026-03-17`)으로 폴백합니다.
-`.env.example`의 `LLM_MODEL=gpt-4o-mini`는 어디까지나 예시값이며, 실제 기본
-동작은 이 코드 폴백값을 따릅니다. `desire` 서비스는 `NEED_CARD_MODEL`(레거시
-이름)로 개별 모델을 지정할 수 있습니다.
+모델명(`LLM_MODEL`)이 환경변수로 설정되지 않은 경우, 모든 LLM 호출이
+`app/core/llm_settings.get_llm_settings()`를 통해 코드 기본값 `DEFAULT_LLM_MODEL`(현재 `gpt-6-luna`)로 폴백합니다.
+기능별 설정(출력 상한·타임아웃)은 `app/core/llm/providers.py`의 `_CHAT`/`_CARD`/`_TASK`/`_DESIRE`에 있고,
+`effective_llm_models()`가 기능별 실제 모델을 계산해 서버 시작 로그에 남깁니다.
+`desire` 서비스의 `NEED_CARD_MODEL`(레거시 이름)은 `LLM_MODEL`이 없을 때만 쓰입니다.
 
 ---
 

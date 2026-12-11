@@ -14,6 +14,7 @@ from app.analyze.services.card_content import has_meaningful_content
 from app.analyze.services.llm_card import analyze_dialogue_to_card
 from app.core.auth import get_current_user
 from app.core.models.emotion import EmotionStep
+from typing import Annotated
 
 router = APIRouter(prefix="/api", tags=["cards"])
 
@@ -136,8 +137,8 @@ def _load_session_conversation_turns(
 
 @router.post("/sessions", response_model=sc.SessionOut)
 def create_session(
-    db: Session = Depends(get_db),
-    current_user_id: str = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_db)],
+    current_user_id: Annotated[str, Depends(get_current_user)],
 ):
     session = m.EmotionSession(user_id=UUID(current_user_id))
     db.add(session)
@@ -159,8 +160,8 @@ def _delete_existing_card_for_session(db: Session, session_id: UUID) -> None:
 def create_card(
     session_id: UUID,
     body: sc.CardCreate,
-    db: Session = Depends(get_db),
-    current_user_id: str = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_db)],
+    current_user_id: Annotated[str, Depends(get_current_user)],
 ):
     _get_session_or_404(db, session_id, current_user_id)
     if not _has_meaningful_card_content(body):
@@ -172,9 +173,9 @@ def create_card(
 def create_card_auto(
     session_id: UUID,
     body: sc.AutoCardCreate,
+    db: Annotated[Session, Depends(get_db)],
+    current_user_id: Annotated[str, Depends(get_current_user)],
     regenerate: bool = False,
-    db: Session = Depends(get_db),
-    current_user_id: str = Depends(get_current_user),
 ):
     _get_session_or_404(db, session_id, current_user_id)
     if regenerate:
@@ -190,10 +191,10 @@ def create_card_auto(
 @router.post("/sessions/{session_id}/cards/auto-from-session", response_model=sc.CardOut)
 def create_card_auto_from_session(
     session_id: UUID,
+    db: Annotated[Session, Depends(get_db)],
+    current_user_id: Annotated[str, Depends(get_current_user)],
     body: sc.AutoCardRequestBase | None = None,
     regenerate: bool = False,
-    db: Session = Depends(get_db),
-    current_user_id: str = Depends(get_current_user),
 ):
     _get_session_or_404(db, session_id, current_user_id)
     if regenerate:
@@ -211,8 +212,8 @@ def create_card_auto_from_session(
 @router.get("/sessions/{session_id}/cards", response_model=list[sc.CardOut])
 def list_cards(
     session_id: UUID,
-    db: Session = Depends(get_db),
-    current_user_id: str = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_db)],
+    current_user_id: Annotated[str, Depends(get_current_user)],
 ):
     _get_session_or_404(db, session_id, current_user_id)
     stmt = (
@@ -231,8 +232,8 @@ def list_cards(
 @router.get("/cards/{card_id}", response_model=sc.CardOut)
 def get_card(
     card_id: UUID,
-    db: Session = Depends(get_db),
-    current_user_id: str = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_db)],
+    current_user_id: Annotated[str, Depends(get_current_user)],
 ):
     card = db.get(m.AnalysisCard, card_id)
     if not card or not _card_has_meaningful_content(card):

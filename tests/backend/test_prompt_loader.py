@@ -10,7 +10,7 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from app.backend.core import prompt_loader
+from app.backend.core import prompt_loader  # noqa: E402 — sys.path 설정 뒤 import
 
 
 class PromptLoaderTests(unittest.TestCase):

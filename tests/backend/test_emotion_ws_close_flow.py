@@ -217,6 +217,15 @@ def ws_harness(monkeypatch):
     monkeypatch.setattr(emotion_ws, "session_close_session_record", fake_close_session_record)
     monkeypatch.setattr(emotion_ws, "session_append_step_marker", fake_append_step_marker)
     monkeypatch.setattr(emotion_ws, "post_action_generate_analysis_card_async", fakepost_action_generate_analysis_card_async)
+
+    # 종료 후처리의 욕구 카드 생성은 emotion_ws를 거치지 않고 ws_post_actions가 직접 부른다. 바꾸지 않으면
+    # 실제 DB를 조회해(테이블 없음) 오류가 나고, 느린 환경에서는 연결을 닫을 때 서버 작업이 취소돼 테스트가 깨진다.
+    from app.backend.services import ws_post_actions
+
+    async def fake_generate_need_card_async(_session_id):
+        return None
+
+    monkeypatch.setattr(ws_post_actions, "generate_need_card_async", fake_generate_need_card_async)
     monkeypatch.setattr(emotion_ws, "resolve_emotion_user_id", lambda _db, _user: store.user_id)
     monkeypatch.setattr(emotion_ws, "get_system_prompt", lambda: "system")
     monkeypatch.setattr(emotion_ws, "get_task_prompt", lambda: "task")

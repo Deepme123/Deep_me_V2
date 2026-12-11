@@ -14,6 +14,11 @@ load_dotenv(ROOT_DIR / ".env")
 load_dotenv(APP_DIR / ".env")
 
 
+# 모든 LLM 호출의 기본 모델. 서버는 LLM_MODEL로 정하고, 이 값은 그게 없을 때(로컬·테스트)만 쓴다.
+# 모델을 바꿀 때는 여기 한 곳만 고친다.
+DEFAULT_LLM_MODEL = "gpt-6-luna"
+
+
 @dataclass(frozen=True)
 class LLMSettings:
     provider: str
