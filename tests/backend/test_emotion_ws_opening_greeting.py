@@ -108,7 +108,7 @@ def test_opening_greeting_prefers_less_selected_candidate_and_persists_count(ws_
 
     with client.websocket_connect(
         "/ws/emotion",
-        headers={"cookie": "access_token=test-token"},
+        headers={"authorization": "Bearer test-token"},
     ) as ws:
         open_event = ws.receive_json()
         message_start = ws.receive_json()
@@ -151,7 +151,7 @@ def test_opening_greeting_falls_back_to_random_pick_when_db_selection_fails(ws_a
 
     with client.websocket_connect(
         "/ws/emotion",
-        headers={"cookie": "access_token=test-token"},
+        headers={"authorization": "Bearer test-token"},
     ) as ws:
         open_event = ws.receive_json()
         message_start = ws.receive_json()

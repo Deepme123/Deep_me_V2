@@ -51,8 +51,16 @@ Google Access 토큰으로 로그인합니다 (userinfo 엔드포인트 조회, 
 
 **Request:**
 ```json
-{ "access_token": "Google_액세스_토큰" }
+{ "access_token": "Google_액세스_토큰", "cookie_session": false }
 ```
+
+`cookie_session`(선택, 기본 false): 웹이 HttpOnly 쿠키 세션을 원할 때 true. 서버 스위치
+`AUTH_SET_COOKIE_ON_POST`가 켜져 있으면 서버 토큰을 `access_token` 쿠키(HttpOnly·Secure·SameSite=Lax,
+수명은 토큰 만료와 같음)로만 주고 응답 본문의 `access_token`은 빈 문자열이다. 스위치가 꺼져 있으면 무시하고
+지금처럼 본문으로 준다. 모바일·감정대화 테스트 페이지는 보내지 않는다(#144).
+
+쿠키로 인증한 요청은 상태를 바꾸는 메서드(POST·PUT·PATCH·DELETE)와 WebSocket 연결에서 `Origin`이
+허용 출처(`CORS_ALLOW_ORIGINS`)여야 한다(아니면 403. WebSocket은 수락 전에 4403으로 닫아, 브라우저에는 HTTP 403 핸드셰이크 거절(close 1006)로 보인다). 헤더·쿼리 토큰은 보지 않는다.
 
 ---
 
@@ -65,14 +73,17 @@ Google Access 토큰으로 로그인합니다 (userinfo 엔드포인트 조회, 
 
 **Response:**
 ```json
-{ "access_token": "새_JWT", "token_type": "bearer", "expires_in": 43200, "user_id": "uuid" }
+{ "access_token": "새_JWT", "token_type": "bearer", "expires_in": 7200, "user_id": "uuid" }
 ```
+
+`expires_in`(초)은 액세스 토큰 만료(`ACCESS_TOKEN_EXPIRE_MINUTES`, 기본 120분)×60이다.
 
 ---
 
-### `GET /auth/logout`
+### `POST /auth/logout`
 
-현재 사용자의 모든 RT 무효화 + 쿠키 제거.
+현재 사용자의 모든 RT 무효화 + 쿠키(`access_token`, RT) 제거. 토큰이 없거나 만료돼도 쿠키는 지운다(RT 무효화는
+인증된 경우만). 상태를 바꾸므로 GET이 아니다 — GET이면 다른 사이트 링크·브라우저 미리 불러오기로도 실행된다(#144).
 
 **Response:** `{ "ok": true }`
 

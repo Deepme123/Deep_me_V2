@@ -56,7 +56,7 @@ def test_login_db_work_runs_off_event_loop(monkeypatch, path, body, google_patch
     monkeypatch.setattr(auth_router, google_patch, _fake_userinfo)
     monkeypatch.setattr(auth_router, "_get_or_create_user", fake_get_or_create)
     monkeypatch.setattr(auth_router, "issue_tokens_for_user", fake_issue)
-    monkeypatch.setattr(auth_router, "_get_google_oauth_config", lambda: ("cid", "secret"))
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "cid")
 
     app = FastAPI()
     app.include_router(auth_router.auth_router)

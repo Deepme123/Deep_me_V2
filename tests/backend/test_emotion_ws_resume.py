@@ -101,7 +101,7 @@ def ws_app(monkeypatch):
 
 def _connect_and_read(client: TestClient, query: str = "") -> tuple[dict, dict]:
     """open_ok와 그다음 메시지. ping을 보내 인사가 없으면 pong이 바로 온다."""
-    with client.websocket_connect(f"/ws/emotion{query}", headers={"cookie": "access_token=test-token"}) as ws:
+    with client.websocket_connect(f"/ws/emotion{query}", headers={"authorization": "Bearer test-token"}) as ws:
         open_event = ws.receive_json()
         ws.send_json({"type": "ping"})
         following = ws.receive_json()
@@ -182,7 +182,7 @@ def test_message_after_resume_continues_history_in_same_session(ws_app, monkeypa
     before = _session_count(engine)
 
     with client.websocket_connect(
-        f"/ws/emotion?session_id={session_id}", headers={"cookie": "access_token=test-token"}
+        f"/ws/emotion?session_id={session_id}", headers={"authorization": "Bearer test-token"}
     ) as ws:
         assert ws.receive_json()["type"] == "open_ok"
         ws.send_json({"type": "message", "text": "다시 왔어"})
@@ -233,7 +233,7 @@ def test_turn_on_session_closed_by_previous_connection_replays_close(ws_app, mon
     ended_checked = _signal_after_ended_check(monkeypatch)
 
     with client.websocket_connect(
-        f"/ws/emotion?session_id={session_id}", headers={"cookie": "access_token=test-token"}
+        f"/ws/emotion?session_id={session_id}", headers={"authorization": "Bearer test-token"}
     ) as ws:
         assert ws.receive_json()["type"] == "open_ok"
         wait_until(ended_checked.is_set, message="재연결 직후 세션 종료 확인이 끝나지 않음")
@@ -283,7 +283,7 @@ def test_overlapping_turns_on_same_session_are_serialized(ws_app, monkeypatch):
     monkeypatch.setattr(emotion_ws.CFG, "JUDGE_ENABLED", False)
     monkeypatch.setattr(emotion_ws, "is_test_runtime", lambda: False)
     url = f"/ws/emotion?session_id={session_id}"
-    headers = {"cookie": "access_token=test-token"}
+    headers = {"authorization": "Bearer test-token"}
 
     # 운영처럼 두 연결이 이벤트 루프 하나를 쓰게 한다(with 없이 쓰면 연결마다 루프가 따로 열린다).
     with client, client.websocket_connect(url, headers=headers) as old, client.websocket_connect(
@@ -321,7 +321,7 @@ def test_reconnect_to_session_closed_while_away_replays_close_instead_of_greetin
     before = _session_count(engine)
 
     with client.websocket_connect(
-        f"/ws/emotion?session_id={session_id}", headers={"cookie": "access_token=test-token"}
+        f"/ws/emotion?session_id={session_id}", headers={"authorization": "Bearer test-token"}
     ) as ws:
         open_event = ws.receive_json()
         close_ok = ws.receive_json()
@@ -396,7 +396,7 @@ def test_reconnect_during_previous_final_turn_waits_and_replays_real_close(ws_ap
         lambda _sid: _noop(),
     )
     url = f"/ws/emotion?session_id={session_id}"
-    headers = {"cookie": "access_token=test-token"}
+    headers = {"authorization": "Bearer test-token"}
 
     with client, client.websocket_connect(url, headers=headers) as old:
         assert old.receive_json()["type"] == "open_ok"

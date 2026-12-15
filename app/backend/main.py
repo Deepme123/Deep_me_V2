@@ -25,6 +25,8 @@ from app.backend.routers import emotion, auth, user, task, deletion_feedback, pr
 from app.backend.routers.emotion_ws import ws_router as emotion_ws_router
 from app.backend.routers import health_llm
 from app.backend.routers import deploy_webhook
+from app.core.origins import allowed_origins
+from app.backend.routers import discord_interactions
 
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -43,17 +45,8 @@ app.state.limiter = rate_limiter
 if RATELIMIT_ENABLED:
     app.add_exception_handler(RateLimitExceeded, lambda request, exc: JSONResponse({"detail": "rate_limit_exceeded"}, status_code=429))
 
-# CORS
-# bentleypark.github.io: 감정대화 웹테스트 페이지(deepme-chat-test, GitHub Pages)
-_default_origins = (
-    "https://deep-me-v1.onrender.com,http://localhost:3000,http://localhost:5173,"
-    "https://bentleypark.github.io"
-)
-origins = [
-    o.strip()
-    for o in os.getenv("CORS_ALLOW_ORIGINS", _default_origins).split(",")
-    if o.strip()
-]
+# CORS. 허용 출처는 쿠키 인증의 출처 검사와 같은 목록이다(app/core/origins.py).
+origins = allowed_origins()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
@@ -73,6 +66,7 @@ app.include_router(task.router)
 app.include_router(deletion_feedback.router)
 app.include_router(prompts.router)  # 테스트 런타임 전용 (그 외 404)
 app.include_router(deploy_webhook.router)
+app.include_router(discord_interactions.router)  # DISCORD_APP_PUBLIC_KEY 없으면 404
 
 
 @app.middleware("http")

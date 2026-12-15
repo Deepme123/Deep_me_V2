@@ -18,7 +18,9 @@ from app.backend.models.user import User
 from app.backend.models.refresh_token import RefreshToken
 from app.backend.services.auth_service import refresh_tokens
 from app.backend.core.tokens import (
-    SECURE_COOKIE,
+    ACCESS_MIN,
+    clear_access_cookie,
+    set_access_cookie,
     create_access_token,
     create_refresh_token,
     new_refresh_jti,
@@ -26,7 +28,7 @@ from app.backend.core.tokens import (
     set_refresh_cookie,
     clear_refresh_cookie,
 )
-from app.core.auth import get_current_user
+from app.core.auth import get_current_user_optional
 from app.core.clock import utcnow
 
 logger = logging.getLogger(__name__)
@@ -38,15 +40,14 @@ auth_router = APIRouter()
 # ──────────────────────────────────────────────────────────────────────────────
 REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8000/auth/callback")
 
-# Access Token TTL(분) — app/core/tokens.create_access_token은 .env의 ACCESS_TOKEN_EXPIRE_MINUTES를 사용
-ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "720"))
-
 # AT를 쿠키로도 내려줄지(웹 혼용 환경에서만 권장; 기본 False)
 AUTH_SET_COOKIE_ON_POST = os.getenv("AUTH_SET_COOKIE_ON_POST", "false").lower() == "true"
 # 쿠키 secure 플래그는 리프레시 토큰 쿠키와 동일한 SECURE_COOKIE(app.backend.core.tokens)를
 # 공유한다 — 예전엔 COOKIE_SECURE(기본 false)/SECURE_COOKIE(기본 true)가 따로 있어
 # 배포 시 하나만 설정하면 나머지 쿠키가 의도와 다르게 나갈 위험이 있었다.
-COOKIE_MAX_AGE = 60 * ACCESS_TOKEN_EXPIRE_MINUTES
+# 액세스 토큰(JWT) 만료와 같은 값 하나에서 계산한다(tokens.ACCESS_MIN). 예전엔 이 파일이 같은 env를
+# 기본값 720분으로 따로 읽어, env가 없으면 쿠키·expires_in(12시간)과 토큰 만료(2시간)가 어긋났다.
+COOKIE_MAX_AGE = 60 * ACCESS_MIN
 
 # 구글 엔드포인트
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -54,14 +55,26 @@ GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
 GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo"
 
-def _get_google_oauth_config() -> tuple[str, str]:
+def _google_not_configured() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Google OAuth is not configured",
+    )
+
+
+def _get_google_client_id() -> str:
     client_id = os.getenv("GOOGLE_CLIENT_ID")
+    if not client_id:
+        raise _google_not_configured()
+    return client_id
+
+
+def _get_google_oauth_config() -> tuple[str, str]:
+    """웹 OAuth 리디렉트 흐름(코드 교환)용. 시크릿이 필요한 곳만 이걸 쓴다."""
+    client_id = _get_google_client_id()
     client_secret = os.getenv("GOOGLE_CLIENT_SECRET")
-    if not client_id or not client_secret:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Google OAuth is not configured",
-        )
+    if not client_secret:
+        raise _google_not_configured()
     return client_id, client_secret
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -72,6 +85,9 @@ class GoogleIdTokenReq(BaseModel):
 
 class GoogleAccessTokenReq(BaseModel):
     access_token: str
+    # 웹이 HttpOnly 쿠키 세션을 원할 때 true. 서버 스위치(AUTH_SET_COOKIE_ON_POST)가 켜져 있으면
+    # 토큰을 쿠키로만 주고 응답 본문에는 싣지 않는다(페이지 JS가 토큰을 갖지 않게). 꺼져 있으면 무시.
+    cookie_session: bool = False
 
 class AuthTokenModel(BaseModel):
     access_token: str
@@ -89,19 +105,14 @@ class RefreshResponse(BaseModel):
 # 내부 헬퍼
 # ──────────────────────────────────────────────────────────────────────────────
 def _set_access_cookie_if_enabled(response: Response, jwt_token: str) -> None:
-    """
-    Access Token을 쿠키로도 내려야 하는 환경(웹)에서만 사용.
-    기본값은 False이며, 보안상 AT는 메모리 보관 권장.
-    """
+    """서버 스위치(AUTH_SET_COOKIE_ON_POST)가 켜져 있으면 액세스 토큰을 쿠키로도 내린다."""
     if response is not None and AUTH_SET_COOKIE_ON_POST:
-        response.set_cookie(
-            key="access_token",
-            value=jwt_token,
-            httponly=True,
-            secure=SECURE_COOKIE,
-            max_age=COOKIE_MAX_AGE,
-            path="/",
-        )
+        set_access_cookie(response, jwt_token, max_age=COOKIE_MAX_AGE)
+
+
+def uses_cookie_session(requested: bool) -> bool:
+    """이번 로그인이 쿠키 세션(본문에 토큰 없음)인가. 서버 스위치와 요청이 모두 켜져야 한다."""
+    return AUTH_SET_COOKIE_ON_POST and requested
 
 def _build_auth_response(user: User, access_token: str) -> AuthTokenModel:
     return AuthTokenModel(
@@ -128,12 +139,14 @@ def _complete_login(
     response: Response,
     user_agent: str | None,
     ip: str | None,
+    cookie_session: bool = False,
 ) -> AuthTokenModel:
     """사용자 조회·생성과 토큰 발급(DB). 동기 세션이라 async 경로는 스레드풀에서 부른다(#126)."""
     user = _get_or_create_user(db, email=email, name=name)
     meta = issue_tokens_for_user(db, user, response, user_agent=user_agent, ip=ip)
     _set_access_cookie_if_enabled(response, meta["access_token"])
-    return _build_auth_response(user, meta["access_token"])
+    body_token = "" if uses_cookie_session(cookie_session) else meta["access_token"]
+    return _build_auth_response(user, body_token)
 
 
 def _google_failure_level(status_code: int) -> int:
@@ -281,7 +294,8 @@ async def auth_with_google(
     response: Response,
     db: Annotated[Session, Depends(get_session)],
 ):
-    google_client_id, _google_client_secret = _get_google_oauth_config()
+    # ID 토큰 검증은 aud 비교에 클라이언트 ID만 쓴다. 시크릿까지 요구하면 시크릿이 없는 서버에서 막힌다(#142).
+    google_client_id = _get_google_client_id()
     async with httpx.AsyncClient() as http:
         email, name = await _verify_id_token_and_extract(
             http,
@@ -316,31 +330,36 @@ async def auth_with_google_access(
         response=response,
         user_agent=request.headers.get("user-agent"),
         ip=request.client.host if request.client else None,
+        cookie_session=body.cookie_session,
     )
 
 # ──────────────────────────────────────────────────────────────────────────────
 # 로그아웃 (쿠키 사용 시)
 # ──────────────────────────────────────────────────────────────────────────────
-@auth_router.get("/auth/logout", tags=["auth"])
+@auth_router.post("/auth/logout", tags=["auth"])
 def logout(
     response: Response,
     db: Annotated[Session, Depends(get_session)],
-    current_user_id: Annotated[str, Depends(get_current_user)],
+    current_user_id: Annotated[str | None, Depends(get_current_user_optional)],
 ):
     """
-    현재 사용자 모든 RT 무효화 + 쿠키 제거
+    현재 사용자 모든 RT 무효화 + 쿠키 제거.
+
+    POST인 이유: 상태를 바꾸는 요청이라, GET이면 다른 사이트의 링크·브라우저 미리 불러오기만으로 실행된다.
+    토큰이 이미 만료됐어도 쿠키는 지운다(만료된 쿠키를 지울 방법이 로그아웃뿐이다).
     """
-    for row in db.exec(
-        select(RefreshToken).where(
-            RefreshToken.user_id == UUID(current_user_id),
-            RefreshToken.revoked_at.is_(None),
-        )
-    ):
-        row.revoked_at = utcnow()
-    db.commit()
+    if current_user_id:
+        for row in db.exec(
+            select(RefreshToken).where(
+                RefreshToken.user_id == UUID(current_user_id),
+                RefreshToken.revoked_at.is_(None),
+            )
+        ):
+            row.revoked_at = utcnow()
+        db.commit()
 
     clear_refresh_cookie(response)
-    response.delete_cookie("access_token", path="/")
+    clear_access_cookie(response)
     return {"ok": True}
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -363,7 +382,6 @@ def refresh_token_endpoint(
         response=response,
         db=db,
         set_access_cookie=AUTH_SET_COOKIE_ON_POST,
-        access_cookie_secure=SECURE_COOKIE,
         access_cookie_max_age=COOKIE_MAX_AGE,
     )
     return RefreshResponse(**data)
