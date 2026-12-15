@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Dict, List
 from uuid import UUID
 
@@ -239,19 +240,34 @@ def analyze_needs_sync(
     저장되지 못한 채 유실될 수 있다.
     """
     personalization_hint = _resolve_personalization_hint(db, session_id)
+    # 단계별 소요 시간 계측(#146): 점수(LLM 1) → 한마디(LLM 2) → 저장. 대화 내용은 남기지 않는다.
+    started = time.monotonic()
+    fallback = False
     try:
         need_scores = _call_llm(conversation_text, personalization_hint)
     except Exception:
         logger.exception("Using fallback need scores because analysis failed")
         need_scores = _fallback_need_scores()
+        fallback = True
+    scored = time.monotonic()
 
     top4 = need_scores[:4]
     reflections = generate_reflection_messages(db, session_id, [item.label_ko for item in top4])
     for item in top4:
         if item.label_ko in reflections:
             item.reflection_message = reflections[item.label_ko]
+    reflected = time.monotonic()
 
     save_need_card_result(db, session_id, need_scores)
+    logger.info(
+        "need card timing | session_id=%s score_ms=%d reflection_ms=%d save_ms=%d fallback=%s reflections=%d",
+        session_id,
+        round((scored - started) * 1000),
+        round((reflected - scored) * 1000),
+        round((time.monotonic() - reflected) * 1000),
+        str(fallback).lower(),
+        len(reflections),
+    )
 
     return NeedCardResponse(needs=need_scores, top4=top4)
 

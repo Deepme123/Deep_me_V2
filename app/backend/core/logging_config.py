@@ -400,7 +400,7 @@ def setup_logging(level: int = logging.INFO) -> None:
     _attach_filter(h, SensitiveExceptionFilter)
     logger.addHandler(h)
     # httpx는 INFO로 모든 요청 URL을 남긴다("HTTP Request: POST <url>"). Discord 웹훅 토큰,
-    # Render 배포 훅 키, Google tokeninfo의 id_token이 URL에 들어 있으므로 WARNING 이상만 남긴다.
+    # Render 배포 훅 키, Google tokeninfo의 id_token·access_token이 URL에 들어 있으므로 WARNING 이상만 남긴다.
     for name in _URL_LOGGING_LIBRARIES:
         logging.getLogger(name).setLevel(logging.WARNING)
 
