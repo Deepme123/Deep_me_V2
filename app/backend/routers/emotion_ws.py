@@ -59,10 +59,9 @@ from app.backend.services.ws_protocol import (
     IdleTimeout as ProtocolIdleTimeout,
     InvalidPayload as ProtocolInvalidPayload,
     decode_user_id_from_token as protocol_decode_user_id_from_token,
-    extract_bearer_token as protocol_extract_bearer_token,
-    extract_cookie_token as protocol_extract_cookie_token,
+    cookie_origin_rejected as protocol_cookie_origin_rejected,
     extract_resume_session_id as protocol_extract_resume_session_id,
-    extract_token_fallback as protocol_extract_token_fallback,
+    resolve_ws_token as protocol_resolve_ws_token,
     ws_recv_safe as protocol_ws_recv_safe,
 )
 from app.backend.services.ws_post_actions import (
@@ -935,12 +934,11 @@ class _EmotionWSHandler:
     async def run(self) -> None:
         websocket = self.websocket
 
-        # Pre-accept JWT validation (header/query)
-        raw_token = (
-            protocol_extract_bearer_token(websocket)
-            or protocol_extract_token_fallback(websocket)
-            or protocol_extract_cookie_token(websocket)
-        )
+        # Pre-accept JWT validation (header → query → cookie)
+        raw_token, from_cookie = protocol_resolve_ws_token(websocket)
+        if protocol_cookie_origin_rejected(websocket, from_cookie=from_cookie):
+            await websocket.close(code=4403, reason="origin_not_allowed")
+            return
         self.auth_user_id = protocol_decode_user_id_from_token(raw_token)
         if raw_token and not self.auth_user_id:
             await websocket.close(code=4401, reason="invalid_token")
