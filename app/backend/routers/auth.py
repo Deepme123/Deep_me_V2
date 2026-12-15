@@ -54,14 +54,26 @@ GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
 GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo"
 
-def _get_google_oauth_config() -> tuple[str, str]:
+def _google_not_configured() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Google OAuth is not configured",
+    )
+
+
+def _get_google_client_id() -> str:
     client_id = os.getenv("GOOGLE_CLIENT_ID")
+    if not client_id:
+        raise _google_not_configured()
+    return client_id
+
+
+def _get_google_oauth_config() -> tuple[str, str]:
+    """웹 OAuth 리디렉트 흐름(코드 교환)용. 시크릿이 필요한 곳만 이걸 쓴다."""
+    client_id = _get_google_client_id()
     client_secret = os.getenv("GOOGLE_CLIENT_SECRET")
-    if not client_id or not client_secret:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Google OAuth is not configured",
-        )
+    if not client_secret:
+        raise _google_not_configured()
     return client_id, client_secret
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -281,7 +293,8 @@ async def auth_with_google(
     response: Response,
     db: Annotated[Session, Depends(get_session)],
 ):
-    google_client_id, _google_client_secret = _get_google_oauth_config()
+    # ID 토큰 검증은 aud 비교에 클라이언트 ID만 쓴다. 시크릿까지 요구하면 시크릿이 없는 서버에서 막힌다(#142).
+    google_client_id = _get_google_client_id()
     async with httpx.AsyncClient() as http:
         email, name = await _verify_id_token_and_extract(
             http,
