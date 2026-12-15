@@ -71,7 +71,9 @@ REFRESH_TOKEN_EXPIRE_DAYS=21
 REFRESH_COOKIE_NAME=__Host-deepme_rtok
 SECURE_COOKIE=true                            # 리프레시 토큰 쿠키. HTTPS에서 true, HTTP 로컬에서 false
 
-# Google OAuth (인증 흐름 자체에 필수 — 미설정 시 /auth/* 가 503)
+# Google OAuth. 앱·웹이 쓰는 POST /auth/google/access는 둘 다 쓰지 않는다.
+# CLIENT_ID: ID 토큰 로그인(POST /auth/google)의 aud 확인과 웹 리디렉트 흐름 — 없으면 두 경로가 503
+# CLIENT_SECRET: 웹 리디렉트 흐름의 코드 교환(GET /auth/callback)에만 쓰임 — 없으면 리디렉트 흐름 두 경로(/auth/login/google, /auth/callback)가 503
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:8000/auth/callback   # GET /auth/callback 리디렉트 대상
