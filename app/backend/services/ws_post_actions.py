@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID
@@ -139,12 +140,15 @@ async def finalize_close(
     await send_immediate(EmotionCloseResponse(type="close_ok").model_dump())
 
     if trigger_analysis_card and session_id is not None:
+        # 종료 후 카드 생성 시간 계측(#146). 대화 내용은 남기지 않는다.
+        card_started = time.monotonic()
         try:
             card = await asyncio.wait_for(
                 generate_analysis_card(session_id),
                 timeout=analysis_card_timeout,
             )
         except Exception as exc:
+            logger.info("analysis card timing | session_id=%s ms=%d ok=false", session_id, _elapsed_ms(card_started))
             logger.exception(
                 "analysis card generation failed after close | session_id=%s | %s",
                 session_id,
@@ -158,6 +162,7 @@ async def finalize_close(
                 }
             )
         else:
+            logger.info("analysis card timing | session_id=%s ms=%d ok=true", session_id, _elapsed_ms(card_started))
             await send_immediate(
                 {
                     "type": "analysis_card_ready",
@@ -166,18 +171,25 @@ async def finalize_close(
                 }
             )
 
+        need_started = time.monotonic()
         try:
             await asyncio.wait_for(
                 generate_need_card_async(session_id),
                 timeout=analysis_card_timeout,
             )
+            logger.info("need card total timing | session_id=%s ms=%d ok=true", session_id, _elapsed_ms(need_started))
         except Exception as exc:
+            logger.info("need card total timing | session_id=%s ms=%d ok=false", session_id, _elapsed_ms(need_started))
             logger.exception(
                 "need card generation failed after close | session_id=%s | %s",
                 session_id,
                 safe_str(exc),
             )
     return True
+
+
+def _elapsed_ms(started: float) -> int:
+    return round((time.monotonic() - started) * 1000)
 
 
 async def enter_close_cooldown(

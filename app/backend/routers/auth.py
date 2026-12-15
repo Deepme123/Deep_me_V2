@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from typing import Optional, Annotated
@@ -174,7 +175,49 @@ async def _verify_id_token_and_extract(
     name = data.get("name") or data.get("given_name")
     if not email:
         raise HTTPException(status_code=400, detail="email 없음")
+    logger.info("Google id_token login | email_verified=%s", _flag(data.get("email_verified")))
     return email, name
+
+def _flag(value) -> str:
+    """Google 응답의 불리언(true/"true"/없음)을 로그용 문자열로."""
+    if value is None:
+        return "-"
+    return "true" if str(value).lower() == "true" else "false"
+
+
+def access_token_audience_fields(data: dict) -> dict[str, str]:
+    """access token tokeninfo 응답에서 기록할 값. 클라이언트 ID(aud·azp)는 비밀이 아니고, 이메일은 남기지 않는다."""
+    return {
+        "aud": str(data.get("aud") or "-"),
+        "azp": str(data.get("azp") or "-"),
+        "email_verified": _flag(data.get("email_verified")),
+    }
+
+
+# 로그인 응답이 이 조회를 함께 기다리므로 짧게 끊는다(httpx timeout은 단계별이라 전체 상한을 따로 건다).
+AUDIENCE_LOOKUP_TIMEOUT_SEC = 2.0
+
+
+async def _log_access_token_audience(http: httpx.AsyncClient, access_token: str) -> None:
+    """로그인 토큰의 발급 클라이언트(aud·azp)를 남긴다. 실패하거나 늦어도 로그인은 계속한다."""
+    try:
+        r = await asyncio.wait_for(
+            http.get(GOOGLE_TOKENINFO_URL, params={"access_token": access_token}),
+            timeout=AUDIENCE_LOOKUP_TIMEOUT_SEC,
+        )
+        if r.status_code != 200:
+            logger.warning("Google access token tokeninfo failed | status=%s", r.status_code)
+            return
+        fields = access_token_audience_fields(r.json())
+        logger.info(
+            "Google access token audience | aud=%s azp=%s email_verified=%s",
+            fields["aud"],
+            fields["azp"],
+            fields["email_verified"],
+        )
+    except Exception as exc:  # noqa: BLE001 — 기록 실패가 로그인을 막으면 안 된다
+        logger.warning("Google access token tokeninfo error | %s", type(exc).__name__)
+
 
 async def _fetch_userinfo_with_access_token(http: httpx.AsyncClient, access_token: str) -> tuple[str, str | None]:
     r = await http.get(GOOGLE_USERINFO_URL, headers={"Authorization": f"Bearer {access_token}"}, timeout=10.0)
@@ -321,7 +364,10 @@ async def auth_with_google_access(
     db: Annotated[Session, Depends(get_session)],
 ):
     async with httpx.AsyncClient() as http:
-        email, name = await _fetch_userinfo_with_access_token(http, body.access_token)
+        (email, name), _ = await asyncio.gather(
+            _fetch_userinfo_with_access_token(http, body.access_token),
+            _log_access_token_audience(http, body.access_token),
+        )
     return await run_in_threadpool(
         _complete_login,
         db,
