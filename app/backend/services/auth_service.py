@@ -6,6 +6,7 @@ from fastapi import HTTPException, Request, Response, status
 from sqlmodel import Session, select
 
 from app.backend.core.tokens import (
+    set_access_cookie as set_access_cookie_on,
     REFRESH_COOKIE_NAME,
     clear_refresh_cookie,
     create_access_token,
@@ -31,7 +32,6 @@ def refresh_tokens(
     response: Response,
     db: Session,
     set_access_cookie: bool = False,
-    access_cookie_secure: bool = False,
     access_cookie_max_age: int = 0,
 ) -> dict:
     """
@@ -103,14 +103,7 @@ def refresh_tokens(
     set_refresh_cookie(response, new_rt)
 
     if set_access_cookie:
-        response.set_cookie(
-            key="access_token",
-            value=new_access,
-            httponly=True,
-            secure=access_cookie_secure,
-            max_age=access_cookie_max_age,
-            path="/",
-        )
+        set_access_cookie_on(response, new_access, max_age=access_cookie_max_age)
 
     return {
         "access_token": new_access,

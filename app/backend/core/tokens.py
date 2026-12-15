@@ -101,6 +101,26 @@ def verify_refresh_token(token: str) -> Dict[str, Any]:
 
 
 # ---- 쿠키 ----
+ACCESS_COOKIE_NAME = "access_token"
+
+
+def set_access_cookie(response, token: str, *, max_age: int) -> None:
+    """액세스 토큰 HttpOnly 쿠키. SameSite=Lax라 다른 사이트에서 보낸 POST·fetch·WebSocket에는 붙지 않는다."""
+    response.set_cookie(
+        key=ACCESS_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=SECURE_COOKIE,
+        samesite="lax",
+        max_age=max_age,
+        path="/",
+    )
+
+
+def clear_access_cookie(response) -> None:
+    response.delete_cookie(key=ACCESS_COOKIE_NAME, path="/", secure=SECURE_COOKIE, httponly=True, samesite="lax")
+
+
 def set_refresh_cookie(response, token: str):
     # 개발에서 http라면 .env에서 SECURE_COOKIE=false 설정 필요
     response.set_cookie(

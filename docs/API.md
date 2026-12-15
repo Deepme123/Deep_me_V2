@@ -55,11 +55,11 @@ Google Access 토큰으로 로그인합니다.
 
 ### `POST /auth/logout`
 
-현재 리프레시 토큰을 폐기합니다.
+현재 사용자의 리프레시 토큰을 모두 폐기하고 쿠키(`access_token`, 리프레시 토큰)를 지웁니다. 토큰이 없거나 만료돼도 쿠키는 지웁니다.
 
-**Request:** 쿠키 필요
+**Request:** 쿠키 또는 `Authorization: Bearer` (없어도 쿠키 삭제는 됨)
 
-**Response:** `204 No Content`
+**Response:** `200 { "ok": true }`
 
 ---
 

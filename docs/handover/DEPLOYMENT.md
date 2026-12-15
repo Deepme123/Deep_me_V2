@@ -78,9 +78,11 @@ GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:8000/auth/callback   # GET /auth/callback 리디렉트 대상
 
-# 액세스 토큰을 쿠키로도 내려줄지 (웹 혼용 환경 전용, 기본 비활성)
-# 이 쿠키의 secure 플래그도 위 SECURE_COOKIE를 그대로 공유한다(2026-08-18
-# 리팩터링 전엔 COOKIE_SECURE라는 별도 변수가 있었고 기본값도 달랐음).
+# 웹 HttpOnly 쿠키 세션 스위치(기본 비활성, #144). 켜면 로그인·갱신 응답에 access_token 쿠키
+# (HttpOnly·Secure·SameSite=Lax, 수명은 토큰 만료와 같음)를 내리고, /auth/google/access에 cookie_session:true를
+# 보낸 웹 로그인은 응답 본문에 토큰을 싣지 않는다. 쿠키가 붙으려면 웹과 서버가 같은 사이트여야 한다
+# (web-test.deepme.site ↔ api-test.deepme.site). 테스트 서버만 켜고 운영은 서버 이전(api.deepme.site) 뒤에 켠다.
+# secure 플래그는 위 SECURE_COOKIE를 그대로 쓴다.
 AUTH_SET_COOKIE_ON_POST=false
 ```
 
