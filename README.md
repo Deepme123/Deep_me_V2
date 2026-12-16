@@ -18,7 +18,7 @@
 | **LLM** | OpenAI / Anthropic Claude (`LLM_PROVIDER`로 전환). 모델은 `LLM_MODEL`, 없으면 코드 기본값 `gpt-6-luna`(`app/core/llm_settings.py`). OpenAI 응답 실패 시 예비 모델 `LLM_BACKUP_MODELS`(없으면 `DEFAULT_LLM_BACKUP_MODELS` = `gpt-6-luna,gpt-5.4-mini-2026-03-17`, OpenAI 프로바이더만) |
 | **Auth** | Google OAuth 2.0 + JWT (Access/Refresh Token 이중 구조) |
 | **Frontend** | Flutter 앱·웹(별도 레포, [docs/handover/FRONTEND.md](docs/handover/FRONTEND.md)) |
-| **Deploy** | 운영: Render(Web Service + PostgreSQL, `main` push 웹훅). 테스트: Oracle Cloud VM(`develop` push, GitHub Actions). Render 테스트 서비스도 `develop` push 웹훅으로 함께 배포됨 |
+| **Deploy** | 운영: Render(Web Service + PostgreSQL, `main` push 웹훅). 테스트: Oracle Cloud VM(`develop` push, GitHub Actions). Render 테스트 서비스로의 `develop` push 웹훅 배포는 #155에서 뺐고, 운영(`main`)에 반영되면 멈춤 |
 
 ## 서비스 구조
 
@@ -44,8 +44,9 @@ Deep_me_V2/
 ├── frontend/               # 프론트엔드 (별도 레포 클론, git 추적 제외)
 ├── alembic/                # DB 마이그레이션
 ├── deploy/oracle-test/     # Oracle 테스트 VM 배포 스크립트·systemd 유닛
+├── deploy/oracle-prod/     # Oracle 운영 VM 배포 설정·백업·알림·로그 설정
 ├── scripts/                # 운영 보조 스크립트
-├── .github/workflows/      # CI(ci.yml), 테스트 서버 배포(deploy-test.yml)
+├── .github/workflows/      # CI(ci.yml), Oracle 배포(deploy-test.yml·deploy-prod.yml → 공용 deploy-oracle.yml)
 ├── tests/                  # 테스트 모음
 └── docs/                   # 문서 (인수인계 포함)
 ```
@@ -182,7 +183,7 @@ pytest --cov=app --cov-report=term-missing
 |------|------|-----------|
 | 운영 | Render(`deep-me-v1.onrender.com`) | `main` push → GitHub 웹훅(`/webhook/github`) → Render Deploy Hook |
 | 테스트 | Oracle Cloud VM(`api-test.deepme.site`) | `develop` push → `deploy-test.yml`(CI 통과 뒤 SSH 배포), [deploy/oracle-test/README.md](deploy/oracle-test/README.md) |
-| 테스트(이전) | Render 테스트 서비스(`deep-me-v2-test`) | `develop` push → 같은 GitHub 웹훅(CI와 무관). 서비스를 끄기 전까지 함께 배포됨 |
+| 테스트(이전) | Render 테스트 서비스(`deep-me-v2-test`) | `develop` push → 같은 GitHub 웹훅(CI와 무관). #155가 운영(`main`)에 반영되면 더 이상 배포하지 않음 |
 
 운영 Render 서비스 설정:
 
@@ -193,6 +194,8 @@ pytest --cov=app --cov-report=term-missing
 | DB | Render PostgreSQL |
 
 전체 환경변수 목록과 배포 절차는 [docs/handover/DEPLOYMENT.md](docs/handover/DEPLOYMENT.md), CI와 배포 트리거는 [docs/handover/CI_CD.md](docs/handover/CI_CD.md)를 참조하세요.
+
+운영을 옮길 Oracle Cloud VM(`api.deepme.site`)이 준비돼 있습니다. `main` push(문서만 바꾼 push 제외) 때 `deploy-prod.yml`이 CI를 거쳐 배포합니다. DB는 VM의 `deepme-backup.timer`가 매일 05:30 KST에 암호화해 VM 안에 14일, 같은 리전의 Object Storage 버킷에 30일 보관합니다. 전환 전에는 Render 운영과 함께 돌며 앱은 아직 이 주소를 쓰지 않습니다([deploy/oracle-prod/README.md](deploy/oracle-prod/README.md)).
 
 ## 문서
 
@@ -207,6 +210,7 @@ pytest --cov=app --cov-report=term-missing
 - [docs/handover/DISCORD_METRICS.md](docs/handover/DISCORD_METRICS.md) — Discord 지표 조회 슬래시 명령
 - [docs/handover/COMMIT_HISTORY.md](docs/handover/COMMIT_HISTORY.md) — 커밋 이력(2026-05-10 생성)
 - [deploy/oracle-test/README.md](deploy/oracle-test/README.md) — Oracle 테스트 서버 구성·배포
+- [deploy/oracle-prod/README.md](deploy/oracle-prod/README.md) — Oracle 운영 VM 구성·배포·백업
 
 ## 중요 사항
 

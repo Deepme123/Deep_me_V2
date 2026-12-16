@@ -5,7 +5,7 @@
 ## 1. CI 파이프라인 (`.github/workflows/ci.yml`)
 
 `main`·`develop`으로의 **Pull Request**에서 돌고(`on: pull_request: branches: [main, develop]`),
-Oracle 테스트 서버 배포(`deploy-test.yml`)가 배포 전에 같은 워크플로를 불러 돌립니다(`workflow_call`).
+Oracle 배포의 공용 워크플로(`deploy-oracle.yml`, 테스트 `deploy-test.yml`·운영 `deploy-prod.yml`이 부름)가 배포 전에 같은 워크플로를 불러 돌립니다(`workflow_call`).
 `develop`에 머지되면 바로 테스트 서버로 배포되므로 `develop` 대상 PR에서도 검사합니다. `develop`은 ruleset
 `protect-develop`으로 PR을 거쳐야 하고 `test`·`migrations`가 통과해야 머지되며, 삭제와 강제 push가 막혀 있습니다.
 Oracle 배포는 CI를 통과한 커밋만 배포합니다. Render 운영 배포(웹훅, `main`)는 CI 결과를 기다리지 않습니다(`main`은 PR에서 CI를 거쳐 머지).
@@ -28,7 +28,7 @@ async 경로 안의 동기 DB 호출은 ruff가 잡지 못하므로 리뷰로 �
 여기서 잡힙니다.
 
 > CI 자체는 배포를 트리거하지 않습니다. Render 배포는 아래 §2의 GitHub 웹훅(`/webhook/github`)이,
-> Oracle 테스트 서버 배포는 `deploy-test.yml`이 담당하며, 후자는 CI를 통과해야 배포합니다.
+> Oracle 배포는 `deploy-test.yml`(테스트)·`deploy-prod.yml`(운영)이 담당하며, CI를 통과해야 배포합니다.
 > Render 운영 배포(웹훅)는 CI를 기다리지 않습니다.
 
 ---
@@ -105,12 +105,19 @@ pull_request 이벤트는 배포와 무관하게 "무엇이 merge됐는지" 기�
 - 결과는 Secret `DISCORD_WEBHOOK_URL_TEST`가 있으면 Discord로 알립니다.
 - Actions 로그는 공개되므로 서버 로그와 마이그레이션 출력을 싣지 않습니다. 실패 원인은 VM에서 `journalctl -u deepme-test-migrate`(마이그레이션)·`journalctl -u deepme-test`(앱)로 봅니다.
 
+### Oracle 운영 서버 (`.github/workflows/deploy-prod.yml`)
+
+운영을 옮길 Oracle Cloud VM(`https://api.deepme.site`)에 `main` push(문서만 바꾼 push 제외)와 수동 실행 때 배포합니다. 테스트와 같은 공용 워크플로(`deploy-oracle.yml`)로
+그 커밋의 `ci.yml`을 먼저 돌리고, 통과하면 VM의 배포 스크립트(`deploy/oracle-test/deploy.sh`, VM의 `/etc/deepme/deploy.conf`로 운영 값 사용)가 정확히 그 커밋을 배포합니다.
+전환 전에는 Render 운영과 함께 돌고 앱은 아직 이 주소를 쓰지 않습니다. 배포 키는 Secret `ORACLE_PROD_SSH_KEY`, 알림은 `DISCORD_WEBHOOK_URL_ORACLE_PROD`가 있을 때만 보냅니다
+(전환 전에는 두지 않아 Render 운영 배포 알림과 겹치지 않음). 구성은 `deploy/oracle-prod/README.md`.
+
 ---
 
 ## 3. 배포 절차
 
-운영은 Render(`deep-me-v2`, `main` push로 배포, 문서만 바꾼 push는 제외), 테스트는 Oracle VM(`develop` push, CI 통과 뒤)입니다.
-`render.yaml`에 남아 있는 테스트 서비스(`deep-me-v2-test`) 정의는 웹훅이 더 이상 배포하지 않습니다(서비스 종료는 별도 결정).
+운영은 Render(`deep-me-v2`, `main` push로 배포, 문서만 바꾼 push는 제외)이고, 같은 `main` push로 Oracle 운영 VM(`deploy-prod.yml`, CI 통과 뒤)에도 배포합니다(전환 전 병행). 테스트는 Oracle VM(`develop` push, CI 통과 뒤)입니다.
+`render.yaml`에 남아 있는 테스트 서비스(`deep-me-v2-test`)는 #155가 운영(`main`)에 반영되면 웹훅이 더 이상 배포하지 않습니다(서비스 종료는 별도 결정).
 `develop`이 스테이징 환경 역할을 겸합니다.
 
 실제 흐름 (CLAUDE.md 브랜치 전략과 결합):

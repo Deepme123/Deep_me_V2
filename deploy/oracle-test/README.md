@@ -1,6 +1,6 @@
 # Oracle 테스트 서버 배포
 
-`develop` push(문서만 바꾼 push 제외) 때 `.github/workflows/deploy-test.yml`이 그 커밋으로 CI(`ci.yml`, 테스트·마이그레이션 검사)를 먼저 돌리고,
+`develop` push(문서만 바꾼 push 제외) 때 `.github/workflows/deploy-test.yml`이 공용 워크플로 `deploy-oracle.yml`로 그 커밋으로 CI(`ci.yml`, 테스트·마이그레이션 검사)를 먼저 돌리고,
 통과하면 VM에 SSH로 들어가 `deploy.sh <커밋>`을 실행한다. VM은 그 커밋이 `develop`에 있는지 확인한 뒤 **정확히 그 커밋**을 배포한다
 (그사이 develop이 앞서 나가도 검사 안 된 커밋은 나가지 않는다). CI가 실패하면 배포하지 않고 Discord에 실패로 알린다.
 수동 실행(Actions → Deploy test (Oracle) → Run workflow)은 이 워크플로가 기본 브랜치(`main`)에 들어간 뒤부터 버튼이 보인다.
@@ -13,6 +13,11 @@
 | 앱 | `/opt/deepme/app`(`develop`), venv `/opt/deepme/venv`(Python 3.13, deadsnakes PPA의 `python3.13`·`python3.13-venv`. Ubuntu 24.04 기본은 3.12), 사용자 `deepme` |
 | 실행 | systemd `deepme-test`(uvicorn), 환경변수 `/etc/deepme/test.env`(`root:deepme` 640, `DEPLOY_ENV=test`·`APP_ENV=production` 포함) |
 | DB | 같은 VM의 Postgres 16, DB·롤 `deepme_test`(운영 DB와 분리), 조회 전용 롤 `deepme_readonly` |
+
+## 공용 파일
+
+운영 서버(`deploy/oracle-prod/README.md`)와 같이 쓴다. `deploy.sh`는 VM의 `/etc/deepme/deploy.conf`(root 소유·다른 사용자 쓰기 불가)가 있으면
+그 값(브랜치·서비스·env 파일·마이그레이션 env 파일)을 쓰고, 없으면 이 테스트 서버 기본값을 쓴다. `ssh-deploy.sh`·`notify-discord.sh`는 워크플로가 부르는 배포·알림 단계다.
 
 ## 배포 키
 

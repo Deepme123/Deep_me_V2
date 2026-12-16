@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Oracle 테스트 서버(api-test.deepme.site) 배포. VM의 /usr/local/sbin/deepme-test-deploy로 설치해 root로 실행한다.
+# Oracle VM 배포(테스트 api-test.deepme.site, 운영 api.deepme.site 공용). VM의 /usr/local/sbin/deepme-<환경>-deploy로 설치해 root로 실행한다.
+# VM별 값(브랜치·서비스·env 파일)은 /etc/deepme/deploy.conf가 있으면 그 값을 쓰고, 없으면 테스트 서버 기본값을 쓴다.
 # GitHub Actions의 배포 키는 이 스크립트만 실행하도록 강제 명령으로 묶여 있다(설치는 deploy/oracle-test/README.md).
 # 이 파일을 바꾸면 VM에 다시 설치해야 반영된다.
 # 인자: 배포할 커밋(40자리 16진수). 워크플로가 CI를 통과한 커밋을 넘기고, 그 커밋만 배포한다.
@@ -17,9 +18,22 @@ ENV_FILE=/etc/deepme/test.env
 BRANCH=develop
 SERVICE=deepme-test
 APP_USER=deepme
+# 마이그레이션은 이 env 파일의 DATABASE_URL로 한다. 운영은 테이블 소유자 계정(앱 계정은 데이터 읽기·쓰기만)을 따로 둔다.
+MIGRATE_ENV_FILE=""
+CONF=/etc/deepme/deploy.conf
+if [ -f "$CONF" ]; then
+  # root 소유·다른 사용자가 쓸 수 없는 파일만 읽는다(root로 실행되는 스크립트에 값을 주입하지 못하게).
+  if [ "$(stat -c '%U' "$CONF")" != root ] || [ -n "$(find "$CONF" -perm /022)" ]; then
+    echo "배포 실패: $CONF는 root 소유이고 다른 사용자가 쓸 수 없어야 합니다"
+    exit 1
+  fi
+  # shellcheck source=/dev/null
+  . "$CONF"
+fi
+MIGRATE_ENV_FILE="${MIGRATE_ENV_FILE:-$ENV_FILE}"
 
 # 배포가 겹치면 마이그레이션·재시작이 엉킨다.
-exec 9>/run/deepme-test-deploy.lock
+exec 9>"/run/${SERVICE}-deploy.lock"
 flock -n 9 || { echo "다른 배포가 진행 중입니다"; exit 1; }
 
 as_app() { sudo -u "$APP_USER" -H "$@"; }
@@ -46,11 +60,11 @@ as_app "$VENV/bin/pip" install --quiet --disable-pip-version-check -r "$APP_DIR/
 # Render의 preDeployCommand와 같은 자리. 실패하면 이전 프로세스가 그대로 떠 있다.
 # 서비스와 같은 방식(EnvironmentFile)으로 환경변수를 읽고, 출력은 VM 저널에만 남긴다.
 # 마이그레이션 오류에는 행 값·접속 문자열이 섞일 수 있는데 Actions 로그는 공개된다.
-if ! systemd-run --quiet --wait --collect --unit=deepme-test-migrate \
+if ! systemd-run --quiet --wait --collect --unit="${SERVICE}-migrate" \
     --uid="$APP_USER" --gid="$APP_USER" \
-    --property=EnvironmentFile="$ENV_FILE" --working-directory="$APP_DIR" \
+    --property=EnvironmentFile="$MIGRATE_ENV_FILE" --working-directory="$APP_DIR" \
     "$VENV/bin/alembic" upgrade head; then
-  echo "배포 실패: 마이그레이션 실패. VM에서 'journalctl -u deepme-test-migrate'로 확인하세요."
+  echo "배포 실패: 마이그레이션 실패. VM에서 'journalctl -u ${SERVICE}-migrate'로 확인하세요."
   exit 1
 fi
 echo "마이그레이션 완료"
