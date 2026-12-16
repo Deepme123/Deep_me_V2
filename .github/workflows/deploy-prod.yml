@@ -18,8 +18,10 @@ concurrency:
 
 permissions:
   contents: read
+  # 알림 변경 내역의 기준 실행 조회(deploy-oracle.yml)
+  actions: read
 
-# 전환 전에는 DISCORD_WEBHOOK_URL_ORACLE_PROD secret을 두지 않아 알림을 보내지 않는다(Render 운영 배포 알림과 겹치지 않게).
+# 알림은 DISCORD_WEBHOOK_URL_ORACLE_PROD(Render 운영 배포 알림과 같은 운영 채널)로 보낸다. 전환 전에는 main push마다 Render 알림과 함께 간다.
 jobs:
   deploy:
     uses: ./.github/workflows/deploy-oracle.yml
@@ -30,6 +32,7 @@ jobs:
       ssh_key_secret_name: ORACLE_PROD_SSH_KEY
       env_label: 운영·Oracle
       service: deepme-prod
+      changes: true
     secrets:
       ssh_key: ${{ secrets.ORACLE_PROD_SSH_KEY }}
       discord_webhook_url: ${{ secrets.DISCORD_WEBHOOK_URL_ORACLE_PROD }}

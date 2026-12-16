@@ -17,6 +17,8 @@ concurrency:
 
 permissions:
   contents: read
+  # 공용 deploy-oracle.yml이 요구한다(운영 알림 변경 내역용, 테스트는 쓰지 않음)
+  actions: read
 
 # Render 테스트 서비스가 남아 있는 동안은 같은 push에 두 알림이 오므로 라벨을 "테스트·Oracle"로 구분한다. 끄고 나면 "테스트"로 바꾼다.
 jobs:

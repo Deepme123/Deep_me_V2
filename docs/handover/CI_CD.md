@@ -111,7 +111,9 @@ pull_request 이벤트는 배포와 무관하게 "무엇이 merge됐는지" 기�
 운영을 옮길 Oracle Cloud VM(`https://api.deepme.site`)에 `main` push(문서만 바꾼 push 제외)와 수동 실행 때 배포합니다. 테스트와 같은 공용 워크플로(`deploy-oracle.yml`)로
 그 커밋의 `ci.yml`을 먼저 돌리고, 통과하면 VM의 배포 스크립트(`deploy/oracle-test/deploy.sh`, VM의 `/etc/deepme/deploy.conf`로 운영 값 사용)가 정확히 그 커밋을 배포합니다.
 전환 전에는 Render 운영과 함께 돌고 앱은 아직 이 주소를 쓰지 않습니다. 배포 키는 Secret `ORACLE_PROD_SSH_KEY`, 알림은 `DISCORD_WEBHOOK_URL_ORACLE_PROD`가 있을 때만 보냅니다
-(전환 전에는 두지 않아 Render 운영 배포 알림과 겹치지 않음). 구성은 `deploy/oracle-prod/README.md`.
+(Render 운영 배포 알림과 같은 운영 채널, 라벨 `[운영·Oracle]`. 전환 전에는 `main` push마다 두 알림이 함께 감). 운영 알림에는 "변경 내역"을 붙입니다: 같은 워크플로가 마지막으로 성공한 배포의 커밋부터
+이번 커밋까지의 커밋 제목(머지 커밋 제외, 제목 150자·전체 900자, 넘치면 "외 N건"). 성공한 배포가 없으면 배포 커밋의 첫 부모 이후입니다(`deploy/oracle-test/changes.jq`, #165).
+이 조회 때문에 공용 워크플로와 부르는 쪽(`deploy-test.yml`·`deploy-prod.yml`) 모두 `actions: read` 권한을 줍니다. 테스트 알림은 커밋 한 줄 그대로입니다. 구성은 `deploy/oracle-prod/README.md`.
 
 ---
 

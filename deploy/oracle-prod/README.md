@@ -16,7 +16,7 @@
 
 - VM별 값은 `/etc/deepme/deploy.conf`(root:root 644, 예시는 이 폴더의 `deploy.conf`). 공용 `deploy/oracle-test/deploy.sh`가 읽는다.
 - 배포 스크립트 `/usr/local/sbin/deepme-prod-deploy`, 배포 사용자 `deploy`(강제 명령 키 + 그 스크립트만 sudo). 설치 방법은 테스트 서버 README와 같고 이름만 `prod`.
-- 레포 Secrets: `ORACLE_PROD_SSH_KEY`. Discord 알림은 `DISCORD_WEBHOOK_URL_ORACLE_PROD`가 있을 때만 보낸다. 전환 전에는 두지 않는다(Render 운영 배포 알림과 겹침).
+- 레포 Secrets: `ORACLE_PROD_SSH_KEY`. Discord 알림은 `DISCORD_WEBHOOK_URL_ORACLE_PROD`가 있을 때만 보낸다. Render 운영 배포 알림과 같은 운영 채널로 보낸다(2026-12-16). 전환 전에는 `main` push마다 Render 알림과 `[운영·Oracle]` 알림이 함께 간다. 운영 알림에는 직전 성공 배포 이후 커밋 제목(머지 커밋 제외)을 "변경 내역"으로 붙인다(`deploy/oracle-test/changes.jq`, #165).
 - VM 호스트 키는 `known_hosts`에 고정했다. VM을 다시 만들면 `ssh-keyscan -t ed25519 api.deepme.site`로 갱신한다.
 
 ## DB 계정
