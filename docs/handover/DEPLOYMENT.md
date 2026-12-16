@@ -94,8 +94,6 @@ AUTH_SET_COOKIE_ON_POST=false
 ### 2.4 WebSocket / 세션
 
 ```env
-SESSION_MAX_TURNS=20              # 대화 최대 턴 수. POLICY_MAX_TURNS가 설정되어 있으면 그 값이 우선함
-POLICY_MAX_TURNS=                 # SESSION_MAX_TURNS의 상위 우선순위 이름 (미설정 시 SESSION_MAX_TURNS 사용)
 WS_IDLE_TIMEOUT=600               # 유휴 타임아웃 (초)
 WS_SEND_BUFFER=50                 # 전송 버퍼 크기
 WS_HEARTBEAT_SEC=30                # 하트비트 주기 (초)
