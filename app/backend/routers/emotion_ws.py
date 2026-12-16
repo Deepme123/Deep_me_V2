@@ -147,7 +147,6 @@ def flow_debug_payload(result, decision: FlowDecision, *, user_count: int, elaps
     }
 
 class WSConfig:
-    SESSION_MAX_TURNS: int = int(os.getenv("SESSION_MAX_TURNS", "20"))
     WS_IDLE_TIMEOUT: float = float(os.getenv("WS_IDLE_TIMEOUT", "600"))
     WS_SEND_BUFFER: int = int(os.getenv("WS_SEND_BUFFER", "50"))
     WS_HEARTBEAT_SEC: float = float(os.getenv("WS_HEARTBEAT_SEC", "30"))
@@ -177,9 +176,6 @@ class WSConfig:
     GREETING_DELAY_MAX_SEC: float = float(os.getenv("GREETING_DELAY_MAX_SEC", "2.0"))
 
 CFG = WSConfig()
-
-class TurnLimitReached(Exception):
-    """Raised when a session has reached the configured turn limit."""
 
 class SendBackpressure(Exception):
     """Raised when websocket send queue is saturated."""
@@ -503,9 +499,6 @@ class _EmotionWSHandler:
             assistant_order = int(prep.get("assistant_order") or 0)
             convo = prep.get("conversation") or []
             judge_convo = prep.get("judge_conversation") or convo
-        except TurnLimitReached:
-            await self.guard_send({"type": "limit", "message": "max turns reached"})
-            return False
         except Exception as e:
             logger.exception("WS DB fetch failed")
             await self.guard_send({"type": "error", "message": f"db_failed: {safe_str(e)}"})
@@ -683,9 +676,6 @@ class _EmotionWSHandler:
                 assistant_order,
                 add_activity_marker=want_activity,
             )
-        except TurnLimitReached:
-            await self.guard_send({"type": "limit", "message": "max turns reached"})
-            return False
         except Exception:
             logger.exception("WS assistant-step commit failed")
             await self.guard_send({"type": "error", "message": "server_error:assistant_step_commit"})

@@ -293,7 +293,7 @@ Access-Control-Allow-Origin 헤더 없음
 
 → 자동 종료가 안 된다면 시스템 프롬프트에 해당 마커 출력 조건이 포함되어 있는지 확인  
 → `app/backend/resources/system_prompt.txt` 파일에서 현재 프롬프트 직접 확인  
-→ 대화 턴 수(`SESSION_MAX_TURNS`) 초과 여부 확인
+→ 대화 길이는 흐름 규칙(`convo_flow`)이 정한다. 자유 대화는 사용자 말 `FLOW_MAX_TURNS`(14)번째부터 짧은 답이면 마무리 질문, +8번째에 노아가 먼저 끝냄. 같이 정리하는 흐름은 `FLOW_DEEP_MAX_TURNS`(9) 뒤 마무리. 세션 턴 수를 막는 별도 상한은 없다
 
 ### JWT_SECRET_KEY 미설정 오류
 
