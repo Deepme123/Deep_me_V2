@@ -216,7 +216,11 @@ class OpenAIProvider(LLMProvider):
         if cleaned:
             return cleaned
 
-        raw = os.getenv("LLM_BACKUP_MODELS") or "gpt-4o-mini,gpt-4o"
+        raw = os.getenv("LLM_BACKUP_MODELS")
+        if not raw:
+            from app.core.llm_settings import DEFAULT_LLM_BACKUP_MODELS
+
+            return DEFAULT_LLM_BACKUP_MODELS
         return tuple(model.strip() for model in raw.split(",") if model.strip())
 
     def _resolve_options(self, options: LLMRequestOptions | None) -> _ResolvedOptions:
@@ -334,6 +338,7 @@ class OpenAIProvider(LLMProvider):
             options=options,
             stream=True,
         )
+        emitted = False
         for chunk in stream:
             try:
                 delta = chunk.choices[0].delta.content
@@ -341,7 +346,11 @@ class OpenAIProvider(LLMProvider):
                 delta = None
             text = self._coerce_text(delta)
             if text:
+                emitted = True
                 yield text
+        # 추론 토큰이 출력 예산을 다 쓰면 내용 없이 끝난다. 빈 답을 보내지 않고 다음 예비 모델로 넘긴다.
+        if not emitted:
+            raise RuntimeError(f"OpenAI chat stream returned no text for model={model}")
 
     def _create_chat_completion(
         self,
@@ -364,10 +373,13 @@ class OpenAIProvider(LLMProvider):
             kwargs["response_format"] = response_format
         if self._accepts_temperature(model):
             kwargs["temperature"] = options.temperature
+        elif options.reasoning_effort and self._is_reasoning_model(model):
+            # Responses 경로와 같은 추론 강도. 빠지면 모델 기본 강도로 돌아 출력 예산을 추론이 먼저 쓴다.
+            kwargs["reasoning_effort"] = options.reasoning_effort
 
-        # 400 거절 사유 하나씩 고쳐 가며 재시도한다(temperature, max_completion_tokens).
+        # 400 거절 사유 하나씩 고쳐 가며 재시도한다(temperature, max_completion_tokens, reasoning_effort).
         # 같은 사유로 두 번 거절되는 일은 없으므로 각각 최대 한 번만 시도한다.
-        for _ in range(3):
+        for _ in range(4):
             try:
                 return client.chat.completions.create(**kwargs)
             except BadRequestError as exc:
@@ -377,6 +389,8 @@ class OpenAIProvider(LLMProvider):
                     )
                     _TEMPERATURE_REJECTED_MODELS.add(model)
                     kwargs.pop("temperature", None)
+                elif "reasoning_effort" in kwargs and "reasoning_effort" in str(exc):
+                    kwargs.pop("reasoning_effort", None)
                 elif "max_completion_tokens" in kwargs and "max_completion_tokens" in str(exc):
                     kwargs.pop("max_completion_tokens", None)
                     if options.max_tokens > 0:

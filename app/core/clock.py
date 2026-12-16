@@ -8,5 +8,4 @@ from datetime import datetime, timezone
 
 
 def utcnow() -> datetime:
-    # datetime.UTC는 3.11부터라, 운영 Python 버전을 확인하기 전까지 timezone.utc를 쓴다.
     return datetime.now(timezone.utc).replace(tzinfo=None)

@@ -10,7 +10,7 @@
 |---|---|
 | 주소 | `https://api-test.deepme.site` (Caddy → `127.0.0.1:8000`) |
 | VM | Oracle Cloud 도쿄, `VM.Standard.E2.1.Micro`(1GB, 스왑 2GB), Ubuntu 24.04 |
-| 앱 | `/opt/deepme/app`(`develop`), venv `/opt/deepme/venv`(Python 3.11), 사용자 `deepme` |
+| 앱 | `/opt/deepme/app`(`develop`), venv `/opt/deepme/venv`(Python 3.13, deadsnakes PPA의 `python3.13`·`python3.13-venv`. Ubuntu 24.04 기본은 3.12), 사용자 `deepme` |
 | 실행 | systemd `deepme-test`(uvicorn), 환경변수 `/etc/deepme/test.env`(`root:deepme` 640, `DEPLOY_ENV=test`·`APP_ENV=production` 포함) |
 | DB | 같은 VM의 Postgres 16, DB·롤 `deepme_test`(운영 DB와 분리), 조회 전용 롤 `deepme_readonly` |
 
