@@ -37,9 +37,11 @@
 
 ## 백업
 
-- `deepme-backup.timer`: 매일 05:30 KST(20:30 UTC)에 `pg_dump`를 age로 암호화해 `/var/backups/deepme`(root 700)에 두고 14일이 지난 것을 지운다.
+- `deepme-backup.timer`: 매일 05:30 KST(20:30 UTC)에 `pg_dump`를 age로 암호화해 `/var/backups/deepme`(root 700)에 두고 14일이 지난 것을 지운 뒤,
+  같은 파일을 Object Storage 버킷 `deepme-prod-backup`(도쿄)에 올린다. 업로드가 실패하면 VM 안 사본은 남기고 서비스가 실패로 끝난다.
   ```bash
   sudo apt-get install -y age
+  sudo python3.13 -m venv /opt/oci-cli && sudo /opt/oci-cli/bin/pip install oci-cli   # 업로드용 OCI CLI(앱 venv와 분리)
   sudo install -m 755 -o root -g root deepme-backup.sh /usr/local/sbin/deepme-backup
   sudo install -m 644 deepme-backup.service deepme-backup.timer /etc/systemd/system/
   sudo install -m 644 <관리자 PC의 age 공개 키 파일> /etc/deepme/backup-recipient.txt
@@ -48,8 +50,12 @@
   ```
 - 실패해도 알림이 없다. `journalctl -u deepme-backup`과 `/var/backups/deepme`의 최신 파일 날짜로 확인한다.
 - 암호화 공개 키는 `/etc/deepme/backup-recipient.txt`. **복호화 키는 VM에 없다**(관리자 PC 보관). 백업에는 사용자 대화 원문이 들어 있다.
-- 복원: 관리자 PC에서 `age -d -i <키> 파일.dump.age > deepme.dump` → Postgres 17의 `pg_restore`.
-- **VM 밖 보관은 아직 없다.** VM이 사라지면 백업도 함께 사라진다. Object Storage 업로드는 VM의 인스턴스 프린시펄에 버킷 쓰기 권한(동적 그룹·정책, 콘솔에서 생성)이 생긴 뒤 붙인다.
+- 복원: 관리자 PC에서 버킷의 파일을 받아(`oci os object get --bucket-name deepme-prod-backup --name <파일> --file <파일>`) `age -d -i <키> 파일.dump.age > deepme.dump` → Postgres 17의 `pg_restore`.
+- **버킷 권한**(콘솔에서 생성, 컴파트먼트는 루트 하나):
+  - 동적 그룹 `deepme-prod-backup`: 이 VM의 인스턴스 OCID 한 개.
+  - 정책 `deepme-prod-backup`: 그 동적 그룹이 이 버킷에 `OBJECT_CREATE`·`OBJECT_INSPECT`만, 버킷은 `read`. VM은 지우기·덮어쓰기·내려받기를 못 해서 VM이 털려도 바깥 백업은 지울 수 없다(인스턴스 주체로 실측, 거부는 404로 온다).
+  - 버킷 수명주기 규칙 `delete-after-30d`(30일 뒤 삭제)와, 그 규칙을 서비스가 실행하게 하는 정책 `objectstorage-lifecycle`(`objectstorage-ap-tokyo-1`에 조회·삭제 권한).
+- 보관: VM 안 14일, 버킷 30일. 버킷은 같은 리전(도쿄)이라 리전 전체 장애에는 대비하지 않는다.
 
 ## 되돌리기
 
@@ -66,4 +72,4 @@
 
 ## 전환 전에 남은 것(#118)
 
-블루그린 배포, 외부 상태 감시, 백업 VM 밖 보관, 개인정보처리방침 개정·고지, 최종 백업·복원, 앱 주소 변경 릴리스.
+블루그린 배포, 외부 상태 감시, 개인정보처리방침 개정·고지, 최종 백업·복원, 앱 주소 변경 릴리스.

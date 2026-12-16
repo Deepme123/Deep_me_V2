@@ -185,7 +185,7 @@ pytest --cov=app --cov-report=term-missing
 
 전체 환경변수 목록과 배포 절차는 [docs/handover/DEPLOYMENT.md](docs/handover/DEPLOYMENT.md)를 참조하세요.
 
-운영을 옮길 Oracle Cloud VM(`api.deepme.site`)이 준비돼 있습니다. `main` push(문서만 바꾼 push 제외) 때 `deploy-prod.yml`이 CI를 거쳐 배포합니다. DB는 VM의 `deepme-backup.timer`가 매일 05:30 KST에 암호화해 VM 안에 14일치 보관합니다(VM 밖 보관은 아직 없음). 전환 전에는 Render 운영과 함께 돌며 앱은 아직 이 주소를 쓰지 않습니다([deploy/oracle-prod/README.md](deploy/oracle-prod/README.md)).
+운영을 옮길 Oracle Cloud VM(`api.deepme.site`)이 준비돼 있습니다. `main` push(문서만 바꾼 push 제외) 때 `deploy-prod.yml`이 CI를 거쳐 배포합니다. DB는 VM의 `deepme-backup.timer`가 매일 05:30 KST에 암호화해 VM 안에 14일, 같은 리전의 Object Storage 버킷에 30일 보관합니다. 전환 전에는 Render 운영과 함께 돌며 앱은 아직 이 주소를 쓰지 않습니다([deploy/oracle-prod/README.md](deploy/oracle-prod/README.md)).
 
 ## 문서
 
