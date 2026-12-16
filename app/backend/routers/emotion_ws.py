@@ -41,6 +41,7 @@ from app.backend.services.judge_service import (
 from app.backend.services.convo_flow import STAGE_SAFETY
 from app.backend.core.runtime_env import is_test_runtime
 from app.backend.services.convo_flow import endings_in
+from app.backend.services.turn_timing import NOT_REACHED, TurnTiming, format_turn_timing, ms_since
 from app.backend.services.reply_polish import rewrite_instruction, rewrite_rules, tidy_reply
 from app.backend.services.llm_service import (
     get_backend_llm_info,
@@ -443,13 +444,18 @@ class _EmotionWSHandler:
             await self.guard_send({"type": "error", "message": "message_too_large"})
             return False
         logger.info("WS recv user | session_id=%s chars=%d", self.session_id, len(user_text))
+        timing = TurnTiming()
 
         async with _session_turn_lock(self.session_id):
             # 기다리는 동안 이전 연결의 끝인사 턴이 세션을 닫았을 수 있다.
             if await self._session_ended():
                 await self._replay_close()
                 return True
-            return await self._run_turn(user_text)
+            try:
+                return await self._run_turn(user_text, timing)
+            finally:
+                # 실패·끊김(취소)으로 끝난 턴도 남긴다.
+                logger.info(format_turn_timing(self.session_id, timing))
 
     async def _session_ended(self) -> bool:
         try:
@@ -480,10 +486,13 @@ class _EmotionWSHandler:
             message = {"type": "analysis_card_ready", "session_id": self.session_id, "card": card}
         await streaming_ws_send_safe(self.websocket, message, logger=logger)
 
-    async def _run_turn(self, user_text: str) -> bool:
-        """사용자 말 한 턴(노아 답 생성·저장, 필요하면 종료). 세션 턴 잠금 안에서만 부른다."""
+    async def _run_turn(self, user_text: str, timing: TurnTiming | None = None) -> bool:
+        """사용자 말 한 턴(노아 답 생성·저장, 필요하면 종료). 세션 턴 잠금 안에서만 부른다.
+        [timing]에 단계별 시간을 채운다(#150, 로그는 호출부가 남긴다)."""
+        timing = timing or TurnTiming()
 
         try:
+            stage_started = time.perf_counter()
             prep = await session_with_db(
                 lambda db: session_prepare_message_context(
                     db,
@@ -499,8 +508,11 @@ class _EmotionWSHandler:
             assistant_order = int(prep.get("assistant_order") or 0)
             convo = prep.get("conversation") or []
             judge_convo = prep.get("judge_conversation") or convo
+            timing.prep_ms = ms_since(stage_started)
+            timing.user_count = count_user_messages(judge_convo)
         except Exception as e:
             logger.exception("WS DB fetch failed")
+            timing.outcome = "db_failed"
             await self.guard_send({"type": "error", "message": f"db_failed: {safe_str(e)}"})
             return False
 
@@ -515,6 +527,7 @@ class _EmotionWSHandler:
             task_prompt = get_task_prompt() if want_activity else None
         except Exception as e:
             logger.exception("WS prompt load failed")
+            timing.outcome = "prompt_failed"
             await self.guard_send({"type": "error", "message": f"prompt_failed: {safe_str(e)}"})
             return False
 
@@ -572,6 +585,8 @@ class _EmotionWSHandler:
                 else []
             )
             if rules:
+                timing.rewritten = tuple(r.kind for r in rules)
+                rewrite_started = time.perf_counter()
                 try:
                     fixed = await asyncio.wait_for(
                         asyncio.to_thread(
@@ -603,24 +618,31 @@ class _EmotionWSHandler:
                         type(e).__name__,
                         safe_str(e),
                     )
+                finally:
+                    timing.rewrite_ms = ms_since(rewrite_started)
             return draft
 
         stream_failed_reason: str | None = None
+        noa_started: float | None = None
         # 판단기는 노아 응답 앞에서 길게는 수십 초 걸릴 수 있어, 클라이언트가 입력 중 표시를 띄울 수
         # 있도록 message_start를 판단기 호출 전에 보낸다.
         await self.guard_send(EmotionMessageResponse(type="message_start").model_dump())
         try:
             # 노아 응답 전에 판단기가 대화 전체를 보고 진행 메모를 만든다(실패해도 서버 규칙으로 진행).
+            stage_started = time.perf_counter()
             decision = await self._build_progress_memo(
                 judge_convo,
                 flow_state,
                 # 판단기 이력이 노아 이력보다 길면 노아는 앞부분을 못 본다.
                 include_context=len(judge_convo) > len(convo),
             )
+            timing.judge_ms = ms_since(stage_started)
             close_ordered = decision.close_ordered
             force_close = decision.force_close
             convo = attach_memo(convo, decision.memo)
+            noa_started = time.perf_counter()
             raw = await asyncio.wait_for(_consume_stream(), timeout=CFG.LLM_STREAM_TIMEOUT)
+            timing.noa_ms = ms_since(noa_started)
             # 앱은 delta를 모아 message_end에서 보여 주므로, 다듬은 답을 delta 하나로 보낸다.
             final = await _polish(raw)
             if final:
@@ -641,9 +663,14 @@ class _EmotionWSHandler:
             stream_failed_reason = f"stream_failed:{safe_str(e)}"
             logger.exception("WS assistant reply failed | session_id=%s", self.session_id)
         finally:
+            # 노아 생성 중 시간 초과·실패로 끝난 턴도 거기까지 걸린 시간을 남긴다.
+            if noa_started is not None and timing.noa_ms == NOT_REACHED:
+                timing.noa_ms = ms_since(noa_started)
             await self.guard_send(EmotionMessageResponse(type="message_end").model_dump())
+            timing.reply_ms = timing.since_received()
 
         if stream_failed_reason:
+            timing.outcome = stream_failed_reason.split(":", 1)[0]
             await self.guard_send({"type": "error", "message": stream_failed_reason, "turn_dropped": True})
             return False
 
@@ -663,9 +690,11 @@ class _EmotionWSHandler:
         assistant_text = "".join(assistant_chunks).strip()
         if not assistant_text:
             logger.error("WS assistant reply empty | session_id=%s", self.session_id)
+            timing.outcome = "empty_assistant_response"
             await self.guard_send({"type": "error", "message": "empty_assistant_response", "turn_dropped": True})
             return False
 
+        stage_started = time.perf_counter()
         try:
             await session_with_db(
                 session_commit_full_turn,
@@ -678,9 +707,11 @@ class _EmotionWSHandler:
             )
         except Exception:
             logger.exception("WS assistant-step commit failed")
+            timing.outcome = "commit_failed"
             await self.guard_send({"type": "error", "message": "server_error:assistant_step_commit"})
             return False
 
+        timing.commit_ms = ms_since(stage_started)
         await self._save_flow_state(decision.state)
 
         if want_activity:
@@ -689,6 +720,8 @@ class _EmotionWSHandler:
         await self.guard_send(
             EmotionMessageResponse(type="message", message=assistant_text).model_dump()
         )
+        timing.total_ms = timing.since_received()
+        timing.outcome = "closed" if end_by_token else "ok"
 
         if end_by_token:
             close_payload = EmotionCloseRequest()
