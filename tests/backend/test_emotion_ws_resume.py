@@ -7,8 +7,8 @@
 import importlib
 import os
 import sys
+import threading
 from contextlib import contextmanager
-from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
+from app.core.clock import utcnow
 
 os.environ.setdefault("JWT_SECRET_KEY", "test-ws-resume-secret")
 os.environ.setdefault("JWT_REFRESH_SECRET", "test-ws-resume-refresh")
@@ -47,9 +48,9 @@ def _add_user(db: Session) -> UUID:
 
 
 def _add_session(db: Session, user_id: UUID, *, user_turns: int, ended: bool = False) -> UUID:
-    session = EmotionSession(user_id=user_id, started_at=datetime.utcnow())
+    session = EmotionSession(user_id=user_id, started_at=utcnow())
     if ended:
-        session.ended_at = datetime.utcnow()
+        session.ended_at = utcnow()
     db.add(session)
     db.commit()
     db.refresh(session)
@@ -100,7 +101,7 @@ def ws_app(monkeypatch):
 
 def _connect_and_read(client: TestClient, query: str = "") -> tuple[dict, dict]:
     """open_ok와 그다음 메시지. ping을 보내 인사가 없으면 pong이 바로 온다."""
-    with client.websocket_connect(f"/ws/emotion{query}", headers={"cookie": "access_token=test-token"}) as ws:
+    with client.websocket_connect(f"/ws/emotion{query}", headers={"authorization": "Bearer test-token"}) as ws:
         open_event = ws.receive_json()
         ws.send_json({"type": "ping"})
         following = ws.receive_json()
@@ -181,7 +182,7 @@ def test_message_after_resume_continues_history_in_same_session(ws_app, monkeypa
     before = _session_count(engine)
 
     with client.websocket_connect(
-        f"/ws/emotion?session_id={session_id}", headers={"cookie": "access_token=test-token"}
+        f"/ws/emotion?session_id={session_id}", headers={"authorization": "Bearer test-token"}
     ) as ws:
         assert ws.receive_json()["type"] == "open_ok"
         ws.send_json({"type": "message", "text": "다시 왔어"})
@@ -197,7 +198,25 @@ def test_message_after_resume_continues_history_in_same_session(ws_app, monkeypa
     assert _session_count(engine) == before
 
 
-def test_turn_on_session_closed_by_previous_connection_replays_close(ws_app, monkeypatch):
+def _signal_after_ended_check(monkeypatch) -> threading.Event:
+    """재연결 서버는 open_ok를 보낸 뒤 세션이 닫혔는지 DB에서 확인한다. 그 확인이 끝나(세션 정리까지) 신호를 준다.
+    이 엔진은 연결 하나를 스레드끼리 같이 써서, 확인 도중에 테스트가 DB를 바꾸면 서버 쪽 정리(롤백)에 지워질 수 있다."""
+    checked = threading.Event()
+    original_with_db = emotion_ws.session_with_db
+    ended_check = emotion_ws.session_is_session_ended
+
+    async def wrapped(fn, *args, **kwargs):
+        try:
+            return await original_with_db(fn, *args, **kwargs)
+        finally:
+            if fn is ended_check:
+                checked.set()
+
+    monkeypatch.setattr(emotion_ws, "session_with_db", wrapped)
+    return checked
+
+
+def test_turn_on_session_closed_by_previous_connection_replays_close(ws_app, monkeypatch, wait_until):
     client, engine, user_id, _ = ws_app
     with Session(engine) as db:
         session_id = _add_session(db, user_id, user_turns=2)
@@ -211,15 +230,17 @@ def test_turn_on_session_closed_by_previous_connection_replays_close(ws_app, mon
         raise AssertionError("끝난 세션에서 노아 답을 만들면 안 된다")
 
     monkeypatch.setattr(emotion_ws, "stream_noa_response", must_not_stream)
+    ended_checked = _signal_after_ended_check(monkeypatch)
 
     with client.websocket_connect(
-        f"/ws/emotion?session_id={session_id}", headers={"cookie": "access_token=test-token"}
+        f"/ws/emotion?session_id={session_id}", headers={"authorization": "Bearer test-token"}
     ) as ws:
         assert ws.receive_json()["type"] == "open_ok"
+        wait_until(ended_checked.is_set, message="재연결 직후 세션 종료 확인이 끝나지 않음")
         # 이어 붙은 뒤, 이전 연결의 끝인사 턴이 세션을 닫았다.
         with Session(engine) as db:
             session = db.get(EmotionSession, session_id)
-            session.ended_at = datetime.utcnow()
+            session.ended_at = utcnow()
             db.add(session)
             db.commit()
         ws.send_json({"type": "message", "text": "다시 왔어"})
@@ -262,7 +283,7 @@ def test_overlapping_turns_on_same_session_are_serialized(ws_app, monkeypatch):
     monkeypatch.setattr(emotion_ws.CFG, "JUDGE_ENABLED", False)
     monkeypatch.setattr(emotion_ws, "is_test_runtime", lambda: False)
     url = f"/ws/emotion?session_id={session_id}"
-    headers = {"cookie": "access_token=test-token"}
+    headers = {"authorization": "Bearer test-token"}
 
     # 운영처럼 두 연결이 이벤트 루프 하나를 쓰게 한다(with 없이 쓰면 연결마다 루프가 따로 열린다).
     with client, client.websocket_connect(url, headers=headers) as old, client.websocket_connect(
@@ -300,7 +321,7 @@ def test_reconnect_to_session_closed_while_away_replays_close_instead_of_greetin
     before = _session_count(engine)
 
     with client.websocket_connect(
-        f"/ws/emotion?session_id={session_id}", headers={"cookie": "access_token=test-token"}
+        f"/ws/emotion?session_id={session_id}", headers={"authorization": "Bearer test-token"}
     ) as ws:
         open_event = ws.receive_json()
         close_ok = ws.receive_json()
@@ -329,7 +350,7 @@ def test_load_latest_analysis_card_returns_latest_meaningful_card(ws_app, monkey
     with Session(engine) as db:
         session_id = _add_session(db, user_id, user_turns=1)
         empty_session = _add_session(db, user_id, user_turns=1)
-        now = datetime.utcnow()
+        now = utcnow()
         db.add(analyze_models.AnalysisCard(session_id=session_id, summary="요약", created_at=now))
         db.add(analyze_models.AnalysisCard(session_id=empty_session, created_at=now + timedelta(seconds=1)))
         db.commit()
@@ -372,10 +393,10 @@ def test_reconnect_during_previous_final_turn_waits_and_replays_real_close(ws_ap
     monkeypatch.setattr(
         importlib.import_module("app.backend.services.ws_post_actions"),
         "generate_need_card_async",
-        lambda _sid: _noop(),
+        lambda _sid, **_kwargs: _noop(),
     )
     url = f"/ws/emotion?session_id={session_id}"
-    headers = {"cookie": "access_token=test-token"}
+    headers = {"authorization": "Bearer test-token"}
 
     with client, client.websocket_connect(url, headers=headers) as old:
         assert old.receive_json()["type"] == "open_ok"

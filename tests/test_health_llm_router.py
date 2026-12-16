@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.backend.routers import health_llm
+from app.backend.routers import health_llm  # noqa: E402 — sys.path 설정 뒤 import
 
 
 def test_health_llm_calls_generate_with_current_signature(monkeypatch):

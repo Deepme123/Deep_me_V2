@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -26,10 +26,10 @@ def _serialize_cards(rows: list) -> list[sc.CardOut]:
 
 @router.get("/summaries", response_model=list[sc.CardOut])
 def list_summaries(
-    limit: Optional[int] = Query(default=None, gt=0),
-    offset: Optional[int] = Query(default=None, ge=0),
-    db: Session = Depends(get_db),
-    current_user_id: str = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_db)],
+    current_user_id: Annotated[str, Depends(get_current_user)],
+    limit: Annotated[Optional[int], Query(gt=0)] = None,
+    offset: Annotated[Optional[int], Query(ge=0)] = None,
 ):
     rows = summary_service.list_summaries(
         db,
@@ -43,10 +43,10 @@ def list_summaries(
 @router.get("/sessions/{session_id}/summaries", response_model=list[sc.CardOut])
 def list_session_summaries(
     session_id: UUID,
-    limit: Optional[int] = Query(default=None, gt=0),
-    offset: Optional[int] = Query(default=None, ge=0),
-    db: Session = Depends(get_db),
-    current_user_id: str = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_db)],
+    current_user_id: Annotated[str, Depends(get_current_user)],
+    limit: Annotated[Optional[int], Query(gt=0)] = None,
+    offset: Annotated[Optional[int], Query(ge=0)] = None,
 ):
     rows = summary_service.list_summaries(
         db,

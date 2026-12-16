@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import logging
-from typing import Dict, List
+import time
+from dataclasses import dataclass
+from typing import Callable, ContextManager, Dict, List
 from uuid import UUID
 
 from fastapi.concurrency import run_in_threadpool
@@ -226,34 +228,92 @@ def _fallback_need_scores() -> List[NeedScore]:
     return fallback_items
 
 
-def analyze_needs_sync(
-    conversation_text: str,
-    session_id: UUID,
-    db: Session,
-) -> NeedCardResponse:
-    """개인화 힌트 조회 → LLM 채점(실패 시 폴백) → 저장을 단일 스레드 호출로 원자적으로 수행한다.
+@dataclass
+class ScoredNeeds:
+    """욕구 점수 LLM의 결과. 한마디·저장 전 단계다."""
 
-    REST(analyze_needs)와 WS(ws_post_actions.generate_need_card_async) 양쪽이 이 함수를
-    각각 하나의 threadpool 호출로만 감싸 써야 한다 — 별도 await 경계로 쪼개면, 타임아웃으로
-    인한 취소가 "LLM 호출은 끝났지만 저장은 아직 안 된" 틈에 끼어들어 계산된 결과가
-    저장되지 못한 채 유실될 수 있다.
-    """
-    personalization_hint = _resolve_personalization_hint(db, session_id)
+    needs: List[NeedScore]
+    fallback: bool
+    score_ms: int
+
+
+def score_needs(conversation_text: str, personalization_hint: str = "") -> ScoredNeeds:
+    """대화만 보고 욕구 점수를 매긴다(LLM, 실패 시 기본 점수). DB를 쓰지 않는다."""
+    started = time.monotonic()
+    fallback = False
     try:
         need_scores = _call_llm(conversation_text, personalization_hint)
     except Exception:
         logger.exception("Using fallback need scores because analysis failed")
         need_scores = _fallback_need_scores()
+        fallback = True
+    return ScoredNeeds(needs=need_scores, fallback=fallback, score_ms=_ms_since(started))
 
+
+def score_needs_for_session(
+    conversation_text: str,
+    session_id: UUID,
+    open_db: Callable[[], ContextManager[Session]],
+) -> ScoredNeeds:
+    """개인화 힌트만 읽고 DB 연결을 돌려준 뒤 점수 LLM을 부른다 — LLM을 기다리는 동안 연결을 잡지 않는다."""
+    with open_db() as db:
+        personalization_hint = _resolve_personalization_hint(db, session_id)
+    return score_needs(conversation_text, personalization_hint)
+
+
+def finish_need_card(
+    db: Session,
+    session_id: UUID,
+    scored: ScoredNeeds,
+    *,
+    card_wait_ms: int = 0,
+) -> NeedCardResponse:
+    """상위 4개 욕구의 한마디(LLM, 분석카드를 읽음)를 붙여 저장하고 단계별 시간을 남긴다(#146).
+
+    한마디 LLM과 저장은 한 스레드 호출 안에서 이어서 해야 한다 — 사이에 await 경계를 두면
+    타임아웃 취소가 "LLM은 끝났지만 저장 전"인 틈에 끼어 결과가 유실될 수 있다. 대화 내용은 남기지 않는다.
+    """
+    need_scores = scored.needs
     top4 = need_scores[:4]
+    started = time.monotonic()
     reflections = generate_reflection_messages(db, session_id, [item.label_ko for item in top4])
     for item in top4:
         if item.label_ko in reflections:
             item.reflection_message = reflections[item.label_ko]
+    reflected = time.monotonic()
 
     save_need_card_result(db, session_id, need_scores)
+    logger.info(
+        "need card timing | session_id=%s score_ms=%d card_wait_ms=%d reflection_ms=%d save_ms=%d "
+        "fallback=%s reflections=%d",
+        session_id,
+        scored.score_ms,
+        card_wait_ms,
+        round((reflected - started) * 1000),
+        _ms_since(reflected),
+        str(scored.fallback).lower(),
+        len(reflections),
+    )
 
     return NeedCardResponse(needs=need_scores, top4=top4)
+
+
+def analyze_needs_sync(
+    conversation_text: str,
+    session_id: UUID,
+    db: Session,
+) -> NeedCardResponse:
+    """개인화 힌트 조회 → LLM 채점(실패 시 폴백) → 한마디 → 저장을 단일 스레드 호출로 수행한다(REST).
+
+    WS 종료 후처리는 점수를 분석카드와 동시에 매기려고 [score_needs_for_session]과 [finish_need_card]를
+    따로 부른다(ws_post_actions.generate_need_card_async). 그 사이 유실은 작업을 취소되지 않게 두어 막는다.
+    """
+    personalization_hint = _resolve_personalization_hint(db, session_id)
+    return finish_need_card(db, session_id, score_needs(conversation_text, personalization_hint))
+
+
+def _ms_since(started: float) -> int:
+    return round((time.monotonic() - started) * 1000)
 
 
 async def analyze_needs(

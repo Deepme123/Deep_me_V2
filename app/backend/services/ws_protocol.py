@@ -66,6 +66,25 @@ def extract_cookie_token(websocket: WebSocket) -> str | None:
     return cookies.get("access_token")
 
 
+def resolve_ws_token(websocket: WebSocket) -> tuple[str | None, bool]:
+    """연결 인증 토큰과, 그 토큰이 쿠키에서 왔는지. 헤더 → 쿼리 → 쿠키 순이다."""
+    explicit = extract_bearer_token(websocket) or extract_token_fallback(websocket)
+    if explicit:
+        return explicit, False
+    cookie_token = extract_cookie_token(websocket)
+    return cookie_token, cookie_token is not None
+
+
+def cookie_origin_rejected(websocket: WebSocket, *, from_cookie: bool) -> bool:
+    """쿠키로 인증하는 연결은 허용 출처에서 온 것만 받는다(다른 사이트의 WebSocket 가로채기 방지).
+
+    헤더·쿼리 토큰은 연결하는 쪽이 직접 실어야 하므로 출처를 보지 않는다(앱·테스트 페이지).
+    """
+    from app.core.origins import is_allowed_origin
+
+    return from_cookie and not is_allowed_origin(websocket.headers.get("origin"))
+
+
 def decode_user_id_from_token(token: str | None) -> UUID | None:
     if not token:
         return None

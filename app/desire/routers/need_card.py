@@ -1,7 +1,8 @@
-from typing import Optional
+from typing import Optional, Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
 from sqlmodel import Session
 
 from app.db.session import get_session
@@ -52,16 +53,16 @@ def _resolve_need_card_result(
     return get_last_need_card_result_by_user(db, user_id)
 
 
-@router.get("/list", response_model=NeedListResponse)
+@router.get("/list")
 async def list_needs() -> NeedListResponse:
     return NeedListResponse.all()
 
 
-@router.post("/analyze", response_model=NeedCardResponse)
+@router.post("/analyze")
 async def analyze_need_cards(
     payload: NeedCardRequest,
-    db: Session = Depends(get_session),
-    user_id: str = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_session)],
+    user_id: Annotated[str, Depends(get_current_user)],
 ) -> NeedCardResponse:
     """로그인 유저 본인 소유의 세션만 분석할 수 있다.
 
@@ -71,19 +72,20 @@ async def analyze_need_cards(
     """
     from app.core.models.emotion import EmotionSession
 
-    session = db.get(EmotionSession, payload.session_id)
+    # 동기 세션이라 이벤트 루프를 막지 않게 스레드풀에서 읽는다(#126).
+    session = await run_in_threadpool(db.get, EmotionSession, payload.session_id)
     if session is None or session.user_id != UUID(user_id):
         raise HTTPException(status_code=404, detail="세션을 찾을 수 없습니다.")
 
     return await analyze_needs(payload.conversation_text, payload.session_id, db)
 
 
-@router.get("/history", response_model=NeedCardHistoryResponse)
+@router.get("/history")
 def get_need_card_history(
-    limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
-    db: Session = Depends(get_session),
-    user_id: str = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_session)],
+    user_id: Annotated[str, Depends(get_current_user)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> NeedCardHistoryResponse:
     """로그인 유저의 욕구 분석 히스토리 목록을 반환합니다."""
     rows, total = get_need_card_history_by_user(db, UUID(user_id), limit=limit, offset=offset)
@@ -109,10 +111,10 @@ def get_need_card_history(
     return NeedCardHistoryResponse(items=items, total=total)
 
 
-@router.get("/last-selection", response_model=Optional[NeedSelectionResponse])
+@router.get("/last-selection")
 def get_last_selection(
-    db: Session = Depends(get_session),
-    user_id: str = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_session)],
+    user_id: Annotated[str, Depends(get_current_user)],
 ) -> Optional[NeedSelectionResponse]:
     """로그인 유저가 마지막으로 선택한 욕구 하나를 반환합니다. 선택 이력이 없으면 null을 반환합니다."""
     selection = get_last_user_need_selection(db, UUID(user_id))
@@ -124,11 +126,11 @@ def get_last_selection(
     return NeedSelectionResponse.from_code(code, _find_reflection_message(result, code))
 
 
-@router.post("/selection", response_model=NeedSelectionResponse)
+@router.post("/selection")
 def post_selected_need_cards(
     payload: NeedSelectionRequest,
-    db: Session = Depends(get_session),
-    user_id: str = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_session)],
+    user_id: Annotated[str, Depends(get_current_user)],
 ) -> NeedSelectionResponse:
     """사용자가 선택한 욕구를 저장하고 메타데이터를 반환합니다."""
     code = str(payload.selected_need)

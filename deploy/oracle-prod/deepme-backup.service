@@ -1,0 +1,13 @@
+[Unit]
+Description=deepme production DB backup (pg_dump, age-encrypted)
+Wants=network-online.target
+After=network-online.target postgresql.service
+Wants=postgresql.service
+OnFailure=deepme-alert@%n.service
+
+[Service]
+Type=oneshot
+# 덤프·업로드가 멈추면 실패로 끝내 알림이 가게 한다(평소 수 초).
+TimeoutStartSec=30min
+Nice=10
+ExecStart=/usr/local/sbin/deepme-backup

@@ -51,8 +51,16 @@ Google Access 토큰으로 로그인합니다 (userinfo 엔드포인트 조회, 
 
 **Request:**
 ```json
-{ "access_token": "Google_액세스_토큰" }
+{ "access_token": "Google_액세스_토큰", "cookie_session": false }
 ```
+
+`cookie_session`(선택, 기본 false): 웹이 HttpOnly 쿠키 세션을 원할 때 true. 서버 스위치
+`AUTH_SET_COOKIE_ON_POST`가 켜져 있으면 서버 토큰을 `access_token` 쿠키(HttpOnly·Secure·SameSite=Lax,
+수명은 토큰 만료와 같음)로만 주고 응답 본문의 `access_token`은 빈 문자열이다. 스위치가 꺼져 있으면 무시하고
+지금처럼 본문으로 준다. 모바일·감정대화 테스트 페이지는 보내지 않는다(#144).
+
+쿠키로 인증한 요청은 상태를 바꾸는 메서드(POST·PUT·PATCH·DELETE)와 WebSocket 연결에서 `Origin`이
+허용 출처(`CORS_ALLOW_ORIGINS`)여야 한다(아니면 403. WebSocket은 수락 전에 4403으로 닫아, 브라우저에는 HTTP 403 핸드셰이크 거절(close 1006)로 보인다). 헤더·쿼리 토큰은 보지 않는다.
 
 ---
 
@@ -65,20 +73,25 @@ Google Access 토큰으로 로그인합니다 (userinfo 엔드포인트 조회, 
 
 **Response:**
 ```json
-{ "access_token": "새_JWT", "token_type": "bearer", "expires_in": 43200, "user_id": "uuid" }
+{ "access_token": "새_JWT", "token_type": "bearer", "expires_in": 7200, "user_id": "uuid" }
 ```
+
+`expires_in`(초)은 액세스 토큰 만료(`ACCESS_TOKEN_EXPIRE_MINUTES`, 기본 120분)×60이다.
 
 ---
 
-### `GET /auth/logout`
+### `POST /auth/logout`
 
-현재 사용자의 모든 RT 무효화 + 쿠키 제거.
+현재 사용자의 모든 RT 무효화 + 쿠키(`access_token`, RT) 제거. 토큰이 없거나 만료돼도 쿠키는 지운다(RT 무효화는
+인증된 경우만). 상태를 바꾸므로 GET이 아니다 — GET이면 다른 사이트 링크·브라우저 미리 불러오기로도 실행된다(#144).
 
 **Response:** `{ "ok": true }`
 
 ---
 
 ## 2. 감정 대화 REST (`/emotion`)
+
+세션 생성·대화 턴 저장·AI 응답은 WebSocket(`/ws/emotion`, 아래 3장)이 맡습니다. 예전 REST 경로 `POST /emotion/sessions`, `GET·POST /emotion/steps`, `POST /emotion/steps/generate`는 쓰는 클라이언트가 없고 2026-06부터 동작하지 않아 삭제했습니다(#127).
 
 모든 엔드포인트는 `Authorization: Bearer {token}` 인증이 필요합니다. 단,
 환경변수 `EMOTION_NO_AUTH_WEB_TEST=true`로 설정된 경우에만 토큰 없이도
@@ -115,56 +128,6 @@ Google Access 토큰으로 로그인합니다 (userinfo 엔드포인트 조회, 
 ### `GET /emotion/sessions/{session_id}`
 
 세션 한 건을 조회합니다. 다른 유저 소유면 `404`.
-
----
-
-### `GET /emotion/steps`
-
-특정 세션의 대화 transcript를 조회합니다.
-
-**Query:** `?session_id={uuid}&limit=50&offset=0`
-
-**Response:** EmotionStep 배열 (step_order 오름차순)
-
----
-
-### `POST /emotion/sessions`
-
-새 감정 세션을 생성합니다 (내부/테스트용 — 실제 세션 오픈은 WebSocket 연결
-시 서버가 자동으로 처리합니다. 아래 3장 참조).
-
----
-
-### `POST /emotion/steps`
-
-대화 스텝을 수동으로 저장합니다 (내부/테스트용).
-
-**Request:**
-```json
-{
-  "session_id": "uuid",
-  "step_order": 1,
-  "step_type": "user",
-  "user_input": "오늘 많이 힘들었어요",
-  "gpt_response": ""
-}
-```
-
----
-
-### `POST /emotion/steps/generate`
-
-스트리밍 없이 AI 응답을 생성하고 DB에 저장합니다 (테스트/내부용). 액티비티
-턴으로 판정되면 태스크 프롬프트가 함께 적용되고 마커 스텝이 추가됩니다.
-
-**Request:**
-```json
-{
-  "session_id": "uuid",
-  "step_type": "user",
-  "user_input": "오늘 많이 힘들었어요"
-}
-```
 
 ---
 
@@ -356,12 +319,11 @@ Start Command나 `WEB_CONCURRENCY`로 워커를 늘리면 재연결이 다른 �
   "memo": "[진행 메모: ...]" }
 ```
 
-#### `cancel_close_ok`, `pong`, `error`, `limit`
+#### `cancel_close_ok`, `pong`, `error`
 
 ```json
 { "type": "pong" }
 { "type": "error", "message": "recv_failed" }
-{ "type": "limit", "message": "max turns reached" }
 ```
 
 `error` 메시지 중 `turn_dropped: true`가 포함된 경우는 해당 턴의 LLM 응답이

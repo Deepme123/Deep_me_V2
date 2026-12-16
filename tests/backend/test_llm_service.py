@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from app.backend.services import llm_service
-from app.core.llm_settings import LLMSettings
+from app.core.llm_settings import DEFAULT_LLM_MODEL, LLMSettings
 
 
 class _FakeProvider:
@@ -41,7 +41,7 @@ class LLMServiceTests(unittest.TestCase):
             result = llm_service.get_backend_llm_info()
 
         mocked.assert_called_once_with(
-            model_default="gpt-5.4-mini-2026-03-17",
+            model_default=DEFAULT_LLM_MODEL,
             timeout_default=60.0,
         )
         self.assertEqual(result.provider, "openai")

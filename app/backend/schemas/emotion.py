@@ -6,16 +6,6 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class EmotionSessionCreate(BaseModel):
-    user_id: Optional[UUID] = None
-    started_at: Optional[datetime] = None
-    ended_at: Optional[datetime] = None
-    emotion_label: Optional[str] = None
-    topic: Optional[str] = None
-    trigger_summary: Optional[str] = None
-    insight_summary: Optional[str] = None
-
-
 class EmotionSessionRead(BaseModel):
     session_id: UUID
     user_id: UUID
@@ -29,16 +19,6 @@ class EmotionSessionRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class EmotionStepCreate(BaseModel):
-    session_id: UUID
-    step_order: int
-    step_type: Literal["user", "assistant"]
-    user_input: str
-    gpt_response: str
-    created_at: Optional[datetime] = None
-    insight_tag: Optional[str] = None
-
-
 class EmotionStepRead(BaseModel):
     step_id: UUID
     session_id: UUID
@@ -50,17 +30,6 @@ class EmotionStepRead(BaseModel):
     insight_tag: Optional[str]
 
     model_config = ConfigDict(from_attributes=True)
-
-
-class EmotionStepGenerateInput(BaseModel):
-    session_id: Optional[UUID] = None      # ?ЖьЬ╝ый??РыПЩ ?ЭьД▒
-    user_id: Optional[UUID] = None         # ???╕ьЕШ???ДьИШ
-    step_type: str
-    user_input: str
-    temperature: Optional[float] = Field(default=0.72, ge=0.0, le=2.0)
-    max_completion_tokens: Optional[int] = Field(default=500, ge=1, le=2000)
-    insight_tag: Optional[str] = None
-    system_prompt: Optional[str] = None
 
 
 class ActiveSessionResponse(BaseModel):

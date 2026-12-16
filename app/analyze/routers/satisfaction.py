@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,6 +10,8 @@ from app.analyze import schemas as sc
 from app.analyze.routers.cards import _get_session_or_404
 from app.core.auth import get_current_user
 from app.db.session import get_session as get_db
+from typing import Annotated
+from app.core.clock import utcnow
 
 router = APIRouter(prefix="/api", tags=["satisfaction"])
 
@@ -19,8 +20,8 @@ router = APIRouter(prefix="/api", tags=["satisfaction"])
 def upsert_satisfaction(
     session_id: UUID,
     body: sc.SatisfactionRatingCreate,
-    db: Session = Depends(get_db),
-    current_user_id: str = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_db)],
+    current_user_id: Annotated[str, Depends(get_current_user)],
 ):
     _get_session_or_404(db, session_id, current_user_id)
 
@@ -30,7 +31,7 @@ def upsert_satisfaction(
 
     if existing:
         existing.rating = body.rating
-        existing.updated_at = datetime.utcnow()
+        existing.updated_at = utcnow()
         db.add(existing)
         db.commit()
         db.refresh(existing)
@@ -46,8 +47,8 @@ def upsert_satisfaction(
 @router.get("/sessions/{session_id}/satisfaction", response_model=sc.SatisfactionRatingOut)
 def get_satisfaction(
     session_id: UUID,
-    db: Session = Depends(get_db),
-    current_user_id: str = Depends(get_current_user),
+    db: Annotated[Session, Depends(get_db)],
+    current_user_id: Annotated[str, Depends(get_current_user)],
 ):
     _get_session_or_404(db, session_id, current_user_id)
 

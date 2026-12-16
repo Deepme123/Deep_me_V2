@@ -8,7 +8,8 @@ from datetime import datetime
 from sqlmodel import SQLModel, Field
 from sqlalchemy import Column, ForeignKey, JSON, UniqueConstraint
 
-from app.core.models.emotion import EmotionSession
+from app.core.models.emotion import EmotionSession  # noqa: F401 — analysiscard FK 대상 테이블을 메타데이터에 먼저 등록
+from app.core.clock import utcnow
 
 class AnalysisCard(SQLModel, table=True):
     __tablename__ = "analysiscard"
@@ -24,7 +25,7 @@ class AnalysisCard(SQLModel, table=True):
         foreign_key="emotionsession.session_id",
         index=True,
     )
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utcnow)
 
     summary: Optional[str] = None
     core_emotions: Optional[List[Any]] = Field(
@@ -88,5 +89,5 @@ class SatisfactionRating(SQLModel, table=True):
         ),
     )
     rating: int
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)

@@ -1,7 +1,7 @@
 import importlib
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
+from app.core.clock import utcnow
 
 os.environ.setdefault("JWT_SECRET_KEY", "test_secret")
 os.environ.setdefault("JWT_REFRESH_SECRET", "test_refresh")
@@ -67,7 +68,7 @@ def _add_feedback(engine, reason_codes, created_at=None):
             deletion_feedback_model.DeletionFeedback(
                 user_id=uuid4(),
                 reason_codes=reason_codes,
-                created_at=created_at or datetime.utcnow(),
+                created_at=created_at or utcnow(),
             )
         )
         db.commit()
@@ -142,7 +143,7 @@ class TestDeletionFeedbackSummary:
 
 class TestDeletionFeedbackExport:
     def test_export_excludes_identifying_fields(self, engine):
-        older = datetime.utcnow() - timedelta(days=1)
+        older = utcnow() - timedelta(days=1)
         _add_feedback(engine, [2], created_at=older)
         _add_feedback(engine, [4])
 

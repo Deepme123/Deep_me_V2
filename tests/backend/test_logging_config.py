@@ -756,7 +756,8 @@ def test_safe_format_exception_keeps_standard_order_and_frames(kind, separator):
     assert secret not in safe
     # 원인 예외가 먼저, 구분 문구, 마지막 예외 순서와 프레임 줄은 표준 traceback과 같다.
     assert safe.index("ValidationError") < safe.index(separator) < safe.index("RuntimeError")
-    frames = lambda text: [l for l in text.splitlines() if l.startswith("  File ")]
+    def frames(text):
+        return [line for line in text.splitlines() if line.startswith("  File ")]
     assert frames(safe) == frames(standard)
 
 

@@ -9,16 +9,17 @@ from app.backend.models.user import User
 from app.backend.schemas.user import DeleteMeRequest
 from app.backend.services.account_deletion import schedule_account_deletion
 from app.db.session import get_session
+from typing import Annotated
 
 
 user_router = APIRouter()
 
 @user_router.get("/me/cookie")
-def get_me_cookie(user_id: str = Depends(get_current_user)):
+def get_me_cookie(user_id: Annotated[str, Depends(get_current_user)]):
     return {"message": "✅ 쿠키 인증 성공", "user_id": user_id}
 
 @user_router.get("/me/bearer")
-def get_me_bearer(user_id: str = Depends(get_current_user)):
+def get_me_bearer(user_id: Annotated[str, Depends(get_current_user)]):
     return {"message": "✅ 헤더(Bearer) 인증 성공", "user_id": user_id}
 
 
@@ -26,8 +27,8 @@ def get_me_bearer(user_id: str = Depends(get_current_user)):
 def delete_me(
     response: Response,
     body: DeleteMeRequest,
-    user_id: str = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    user_id: Annotated[str, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_session)],
 ):
     """회원 탈퇴를 예약한다. 즉시 삭제하지 않고 유예 기간(기본 5일) 뒤
     백그라운드 스케줄러(`app/backend/core/deletion_scheduler.py`)가 실제

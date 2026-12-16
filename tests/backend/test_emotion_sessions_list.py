@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
+from app.core.clock import utcnow
 
 os.environ.setdefault("JWT_SECRET_KEY", "test_secret")
 os.environ.setdefault("JWT_REFRESH_SECRET", "test_refresh")
@@ -68,7 +69,7 @@ def _add_step(db: Session, session_id, *, order: int, user_input: str) -> None:
 
 
 def _end_session(db: Session, session) -> None:
-    session.ended_at = datetime.utcnow()
+    session.ended_at = utcnow()
     db.add(session)
     db.commit()
 

@@ -217,6 +217,15 @@ def ws_harness(monkeypatch):
     monkeypatch.setattr(emotion_ws, "session_close_session_record", fake_close_session_record)
     monkeypatch.setattr(emotion_ws, "session_append_step_marker", fake_append_step_marker)
     monkeypatch.setattr(emotion_ws, "post_action_generate_analysis_card_async", fakepost_action_generate_analysis_card_async)
+
+    # 종료 후처리의 욕구 카드 생성은 emotion_ws를 거치지 않고 ws_post_actions가 직접 부른다. 바꾸지 않으면
+    # 실제 DB를 조회해(테이블 없음) 오류가 나고, 느린 환경에서는 연결을 닫을 때 서버 작업이 취소돼 테스트가 깨진다.
+    from app.backend.services import ws_post_actions
+
+    async def fake_generate_need_card_async(_session_id, **_kwargs):
+        return None
+
+    monkeypatch.setattr(ws_post_actions, "generate_need_card_async", fake_generate_need_card_async)
     monkeypatch.setattr(emotion_ws, "resolve_emotion_user_id", lambda _db, _user: store.user_id)
     monkeypatch.setattr(emotion_ws, "get_system_prompt", lambda: "system")
     monkeypatch.setattr(emotion_ws, "get_task_prompt", lambda: "task")
@@ -1196,3 +1205,83 @@ def test_default_turn_logs_do_not_contain_user_text(ws_harness, monkeypatch, cap
     messages = [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO]
     assert any(m.startswith("WS recv user |") and f"chars={len(secret)}" in m for m in messages)
     assert not [m for m in messages if "팀장" in m]
+
+
+# ── 한 턴 단계별 시간 로그(#150) ──────────────────────────────────────
+
+
+def _turn_timing_lines(caplog) -> list[dict[str, str]]:
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("WS turn timing |")]
+    return [dict(kv.split("=", 1) for kv in line.split(" | ", 1)[1].split()) for line in lines]
+
+
+def test_turn_timing_logs_each_stage_without_conversation(ws_harness, monkeypatch, caplog):
+    import logging
+
+    from app.backend.services.judge_service import JudgeResult
+
+    ws_harness[0].current_steps = [3]
+    _enable_judge(monkeypatch, JudgeResult())
+    _capture_stream(monkeypatch, output="노아 답")
+
+    with caplog.at_level(logging.INFO, logger=emotion_ws.logger.name):
+        with _open_ws(ws_harness[1]) as ws:
+            _send_message_and_collect(
+                ws, "비밀 대화 내용", ["message_start", "message_delta", "message_end", "message"]
+            )
+
+    # 오프닝 인사는 턴이 아니라 남기지 않는다.
+    [t] = _turn_timing_lines(caplog)
+    assert t["outcome"] == "ok" and t["user_count"] == "1"
+    for key in ("reply_ms", "total_ms", "prep_ms", "judge_ms", "noa_ms", "commit_ms"):
+        assert int(t[key]) >= 0, key
+    assert int(t["reply_ms"]) <= int(t["total_ms"])
+    assert t["rewrite_ms"] == "-1" and t["rewritten"] == "-"
+    joined = " ".join(r.getMessage() for r in caplog.records if r.getMessage().startswith("WS turn timing"))
+    assert "비밀 대화 내용" not in joined and "노아 답" not in joined
+
+
+def test_turn_timing_records_rewrite(ws_harness, monkeypatch, caplog):
+    import logging
+
+    from app.backend.services.judge_service import JudgeResult
+
+    ws_harness[0].current_steps = [3]
+    _enable_judge(monkeypatch, JudgeResult())
+    _capture_stream(monkeypatch, output="회사 일이야 아니면 집 일이야?")
+    monkeypatch.setattr(emotion_ws, "rewrite_noa_reply", lambda **_kw: "어떤 일이었어?")
+
+    with caplog.at_level(logging.INFO, logger=emotion_ws.logger.name):
+        with _open_ws(ws_harness[1]) as ws:
+            _send_message_and_collect(
+                ws, "속상했어", ["message_start", "message_delta", "message_end", "message"]
+            )
+
+    [t] = _turn_timing_lines(caplog)
+    assert t["rewritten"] == "choice"
+    assert int(t["rewrite_ms"]) >= 0
+
+
+def test_turn_timing_records_dropped_turn(ws_harness, monkeypatch, caplog):
+    import logging
+
+    ws_harness[0].current_steps = [3]
+
+    def failing_stream(**_kwargs):
+        raise RuntimeError("llm down")
+        yield ""  # pragma: no cover — 제너레이터로 만들기 위함
+
+    monkeypatch.setattr(emotion_ws, "stream_noa_response", failing_stream)
+
+    with caplog.at_level(logging.INFO, logger=emotion_ws.logger.name):
+        with _open_ws(ws_harness[1]) as ws:
+            ws.send_json({"type": "message", "text": "안녕"})
+            while _receive_non_step_event(ws)["type"] != "error":
+                pass
+
+    [t] = _turn_timing_lines(caplog)
+    assert t["outcome"] == "stream_failed"
+    assert int(t["reply_ms"]) >= 0
+    # 노아 생성에서 실패했어도 거기까지 걸린 시간은 남는다.
+    assert int(t["noa_ms"]) >= 0
+    assert t["commit_ms"] == "-1" and t["total_ms"] == "-1"

@@ -4,7 +4,8 @@
 
 ## 1. 배포 환경
 
-현재 **Render** 플랫폼을 사용합니다.
+현재 운영은 **Render**, 테스트는 **Oracle Cloud VM**(`https://api-test.deepme.site`)입니다.
+테스트 서버 구성·배포·VM 설정은 `deploy/oracle-test/README.md`를 봅니다(운영 DB와 분리된 자체 Postgres).
 
 | 항목 | 값 |
 |------|-----|
@@ -22,11 +23,11 @@
 
 ```env
 LLM_PROVIDER=openai              # openai | anthropic
-LLM_MODEL=gpt-4o-mini            # 미설정 시 코드 기본값(gpt-5.4-mini-2026-03-17)으로 폴백
+LLM_MODEL=gpt-6-luna             # 미설정 시 코드 기본값 DEFAULT_LLM_MODEL(gpt-6-luna)로 폴백. 배포 서버는 지정
 LLM_TEMPERATURE=0.7
 LLM_MAX_TOKENS=800
 LLM_TIMEOUT_SEC=60
-LLM_BACKUP_MODELS=gpt-4o-mini,gpt-4o
+LLM_BACKUP_MODELS=gpt-6-luna,gpt-5.4-mini-2026-03-17   # 미설정 시 코드 기본값 DEFAULT_LLM_BACKUP_MODELS. 메인 모델을 첫째로 둔다(메인이 gpt-5.4-mini면 gpt-5.4-mini-2026-03-17,gpt-6-luna). env에 gpt-4o 계열이 남아 있으면 교체해야 한다(2027-01-14 종료, #159)
 
 OPENAI_API_KEY=sk-...
 OPENAI_BASE_URL=                 # 커스텀 엔드포인트 (선택)
@@ -34,14 +35,21 @@ OPENAI_ORG_ID=                   # 선택
 OPENAI_PROJECT=                  # 선택
 
 ANTHROPIC_API_KEY=               # Anthropic 전환 시 필수
-NEED_CARD_MODEL=gpt-4.1-mini     # 욕구분석 모델 개별 지정 (선택, LLM_MODEL의 레거시 오버라이드 이름)
+NEED_CARD_MODEL=                 # 욕구분석 모델의 옛 이름. LLM_MODEL이 없을 때만 쓰인다(LLM_MODEL이 우선)
 ```
 
-`app/core/llm_settings.get_llm_settings()`가 세 서비스(backend/analyze/desire)
-공용 로더입니다. `LLM_MODEL`이 비어 있으면 각 서비스가 자체 `model_default`
-인자값으로 폴백하는데, 현재 코드 기준 세 서비스 모두 `gpt-5.4-mini-2026-03-17`로
-동일합니다. `.env.example`의 `gpt-4o-mini`는 예시값일 뿐, 실제로 값을 넣지
-않으면 저 폴백값이 쓰입니다.
+`app/core/llm_settings.get_llm_settings()`가 모든 LLM 호출(감정대화·분석 카드·욕구 분석·태스크)의
+공용 로더입니다. 모델은 `LLM_MODEL` → (욕구 분석만) `NEED_CARD_MODEL` → 코드 기본값 `DEFAULT_LLM_MODEL`
+(`app/core/llm_settings.py`, 현재 `gpt-6-luna`) 순으로 정합니다. 판단기는 `JUDGE_MODEL`이 없으면 감정대화 모델을 씁니다.
+기본값을 바꿀 때는 `DEFAULT_LLM_MODEL` 한 곳만 고칩니다.
+서버가 시작할 때 기능별 실제 모델을 한 줄로 남기므로(`LLM models | provider=… chat=… card=… desire=… task=… judge=…`),
+`LLM_MODEL`을 빠뜨렸는지 로그로 확인할 수 있습니다.
+감정대화가 끝난 뒤 카드 생성 시간도 남깁니다(#146): `analysis card timing | ms=… ok=…`, `need card timing | score_ms=… card_wait_ms=… reflection_ms=… save_ms=… fallback=…`(욕구 점수 LLM·분석카드 대기·한마디 LLM·저장),
+`need card total timing | ms=…`(분석카드가 끝난 뒤 욕구 카드까지 더 걸린 시간 — 앱이 욕구 화면에서 기다리는 구간. `need card timing`은 REST 욕구 분석에서도 남음).
+감정대화 종료 뒤 욕구 점수는 대화만 보고 매기므로 분석카드와 동시에 계산하고, 분석카드를 읽는 한마디만 분석카드가 끝난 뒤 만듭니다. 앱 로그인(`/auth/google/access`)은 토큰의 발급 클라이언트를
+`Google access token audience | aud=… azp=… email_verified=…`로 남깁니다(조회는 최대 2초, 실패해도 로그인 계속). 모두 대화 내용·이메일·토큰은 싣지 않습니다.
+감정대화 한 턴마다 `WS turn timing | user_count=… outcome=… reply_ms=… total_ms=… prep_ms=… judge_ms=… noa_ms=… rewrite_ms=… commit_ms=… rewritten=…`을 남깁니다(#150).
+`reply_ms`는 말을 받은 순간부터 `message_end`(앱에 답이 보이는 시점)까지, `total_ms`는 저장 뒤 `message`까지(종료 처리 제외)입니다. 거치지 않은 단계는 -1, `outcome`은 ok·closed 또는 실패 사유(db_failed, stream_failed, stream_timeout, commit_failed 등), 끊겨 끝나지 못한 턴은 incomplete입니다. 오프닝 인사는 남기지 않습니다.
 
 ### 2.2 데이터베이스
 
@@ -69,22 +77,24 @@ REFRESH_TOKEN_EXPIRE_DAYS=21
 REFRESH_COOKIE_NAME=__Host-deepme_rtok
 SECURE_COOKIE=true                            # 리프레시 토큰 쿠키. HTTPS에서 true, HTTP 로컬에서 false
 
-# Google OAuth (인증 흐름 자체에 필수 — 미설정 시 /auth/* 가 503)
+# Google OAuth. 앱·웹이 쓰는 POST /auth/google/access는 둘 다 쓰지 않는다.
+# CLIENT_ID: ID 토큰 로그인(POST /auth/google)의 aud 확인과 웹 리디렉트 흐름 — 없으면 두 경로가 503
+# CLIENT_SECRET: 웹 리디렉트 흐름의 코드 교환(GET /auth/callback)에만 쓰임 — 없으면 리디렉트 흐름 두 경로(/auth/login/google, /auth/callback)가 503
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:8000/auth/callback   # GET /auth/callback 리디렉트 대상
 
-# 액세스 토큰을 쿠키로도 내려줄지 (웹 혼용 환경 전용, 기본 비활성)
-# 이 쿠키의 secure 플래그도 위 SECURE_COOKIE를 그대로 공유한다(2026-08-18
-# 리팩터링 전엔 COOKIE_SECURE라는 별도 변수가 있었고 기본값도 달랐음).
+# 웹 HttpOnly 쿠키 세션 스위치(기본 비활성, #144). 켜면 로그인·갱신 응답에 access_token 쿠키
+# (HttpOnly·Secure·SameSite=Lax, 수명은 토큰 만료와 같음)를 내리고, /auth/google/access에 cookie_session:true를
+# 보낸 웹 로그인은 응답 본문에 토큰을 싣지 않는다. 쿠키가 붙으려면 웹과 서버가 같은 사이트여야 한다
+# (web-test.deepme.site ↔ api-test.deepme.site). 테스트 서버만 켜고 운영은 서버 이전(api.deepme.site) 뒤에 켠다.
+# secure 플래그는 위 SECURE_COOKIE를 그대로 쓴다.
 AUTH_SET_COOKIE_ON_POST=false
 ```
 
 ### 2.4 WebSocket / 세션
 
 ```env
-SESSION_MAX_TURNS=20              # 대화 최대 턴 수. POLICY_MAX_TURNS가 설정되어 있으면 그 값이 우선함
-POLICY_MAX_TURNS=                 # SESSION_MAX_TURNS의 상위 우선순위 이름 (미설정 시 SESSION_MAX_TURNS 사용)
 WS_IDLE_TIMEOUT=600               # 유휴 타임아웃 (초)
 WS_SEND_BUFFER=50                 # 전송 버퍼 크기
 WS_HEARTBEAT_SEC=30                # 하트비트 주기 (초)
@@ -112,6 +122,7 @@ ACTIVITY_STEP_TYPE=activity_suggest   # 액티비티 제안 마커 스텝의 ste
 CANCEL_CLOSE_STEP_TYPE=              # cancel_close 마커 스텝의 step_type 값 (close_policy.py 기본값 사용)
 EMOTION_NO_AUTH_WEB_TEST=false     # true면 토큰 없이도 웹 테스트용 익명 유저로 처리 허용 (APP_ENV가 development/local일 때만 실제로 동작함. Render 테스트 서비스도 예외 없음. 아래 APP_ENV 참조)
 APP_ENV=production                 # development/local일 때만 EMOTION_NO_AUTH_WEB_TEST 우회가 활성화됨. 배포 환경에서는 절대 development/local로 두지 말 것
+DEPLOY_ENV=                        # Render 밖 서버의 배포 환경(test|prod). 값이 있으면 Render 서비스 ID/이름 판별보다 우선(runtime_env.py). Oracle 테스트 VM은 test
 WEB_TEST_USER_EMAIL=webtest@local  # 위 옵션 켰을 때 사용할 익명 유저 이메일
 WEB_TEST_USER_NAME=Web Test User
 LEAK_GUARD_NGRAM=20                # 시스템 프롬프트 유출 방지 필터의 n-gram 크기
@@ -138,11 +149,11 @@ DISCORD_ERROR_WEBHOOK_URL=   # 설정 시 ERROR 이상 로그를 해당 Discord 
 미설정 시 알림 없이 stdout 로깅만 동작(기존과 동일). 같은 로거+메시지는
 30초 내 중복 전송하지 않음(`app/backend/core/logging_config.py`).
 
-### 2.7 배포 웹훅 (운영/테스트 분리)
+### 2.7 배포 웹훅 (Render 운영)
 
 `app/backend/routers/deploy_webhook.py`가 GitHub push 웹훅(`POST /webhook/github`)을
-받아 `main` 브랜치는 운영(PROD), `develop` 브랜치는 테스트(TEST) Render 서비스로
-각각 배포를 트리거하고 Discord로 결과를 알린다. GitHub는 브랜치 필터 없이 모든
+받아 `main` 브랜치만 운영(PROD) Render 서비스로 배포를 트리거하고 Discord로 결과를 알린다.
+`develop`(테스트 서버)은 Oracle 워크플로(`deploy-test.yml`)가 배포하므로 이 웹훅은 건너뛴다(#155). GitHub는 브랜치 필터 없이 모든
 push 이벤트를 보내므로 웹훅 자체는 하나만 등록하면 되고, 브랜치별 라우팅은
 코드(`BRANCH_ENV_MAP`)에서 처리한다.
 push의 모든 커밋이 문서(`docs/` 아래, 저장소 루트의 `*.md`)만 바꿨으면 배포하지 않는다(`is_docs_only_push`, 알림도 없음).
@@ -153,24 +164,18 @@ push의 모든 커밋이 문서(`docs/` 아래, 저장소 루트의 `*.md`)만 �
 Render 대시보드의 자체 Auto-Deploy가 켜져 있으면 이 판단과 상관없이 Render가 배포하므로, 이 웹훅만 배포 경로여야 한다.
 
 ```env
-GITHUB_WEBHOOK_SECRET=              # /webhook/github 서명(HMAC) 검증용, 운영/테스트 공용
+GITHUB_WEBHOOK_SECRET=              # /webhook/github 서명(HMAC) 검증용
 
 RENDER_DEPLOY_HOOK_URL_PROD=        # 운영(deep-me-v2) Deploy Hook URL
 RENDER_API_KEY_PROD=                # 운영 배포 상태 폴링용 API 키
 RENDER_SERVICE_ID_PROD=             # 운영 서비스 ID
 DISCORD_WEBHOOK_URL_PROD=           # 운영 배포 알림 채널
-
-RENDER_DEPLOY_HOOK_URL_TEST=        # 테스트(deep-me-v2-test) Deploy Hook URL
-RENDER_API_KEY_TEST=                # 테스트 배포 상태 폴링용 API 키
-RENDER_SERVICE_ID_TEST=             # 테스트 서비스 ID
-DISCORD_WEBHOOK_URL_TEST=           # 테스트 배포 알림 채널
 ```
 
 `RENDER_API_KEY_*`/`RENDER_SERVICE_ID_*` 미설정 시 배포는 트리거만 하고
 Render 대시보드에서 상태를 직접 확인하라는 알림으로 대체된다.
 
-`develop` push 시 Discord 알림 제목에 `[테스트]` 라벨이 붙는지로 운영/테스트
-분리가 정상 동작하는지 확인할 수 있다.
+`develop` push는 이 웹훅이 건너뛴다(로그 `'develop' 브랜치 push — 파이프라인 건너뜀`, 알림 없음). 테스트 서버 배포 결과는 `deploy-test.yml`이 알린다.
 
 ---
 
@@ -198,7 +203,7 @@ Render 대시보드에서 상태를 직접 확인하라는 알림으로 대체�
 | 항목 | 로컬 | 운영 |
 |------|------|------|
 | `SECURE_COOKIE` | false | true |
-| `DATABASE_URL` | localhost PostgreSQL | Render/Neon |
+| `DATABASE_URL` | localhost PostgreSQL(`docker compose`, 5433) | Render/Neon |
 | `CORS_ALLOW_ORIGINS` | localhost 포함 | 운영 도메인만 |
 | `JWT_SECRET_KEY` | 개발용 (약한 키) | 강력한 랜덤 키 |
 | HTTPS | 없음 | 필수 |
@@ -219,7 +224,7 @@ LLM_MODEL=claude-3-5-sonnet-20241022   # Anthropic 모델명
 
 ```env
 LLM_PROVIDER=openai
-LLM_MODEL=gpt-4o                       # gpt-4o-mini → gpt-4o
+LLM_MODEL=gpt-5.4-mini-2026-03-17     # 예: gpt-6-luna → gpt-5.4-mini
 ```
 
 재배포 없이 환경변수만 변경하면 즉시 적용됩니다.

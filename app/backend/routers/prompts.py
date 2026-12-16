@@ -12,7 +12,7 @@ C-1(2026-05-09)에서 무인증 프롬프트 덮어쓰기 취약점 때문에 �
 
 import hashlib
 from datetime import datetime, timezone
-from typing import Literal, Optional
+from typing import Literal, Optional, Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
@@ -109,7 +109,7 @@ def _save_revision(db: Session, prompt_type: str, content: Optional[str]) -> Non
 
 
 @router.get("/{prompt_type}")
-def read_prompt(prompt_type: PromptType, db: Session = Depends(get_session)):
+def read_prompt(prompt_type: PromptType, db: Annotated[Session, Depends(get_session)]):
     return _current_prompt_response(db, prompt_type)
 
 
@@ -119,7 +119,7 @@ def update_prompt(
     request: Request,
     prompt_type: PromptType,
     payload: PromptUpdate,
-    db: Session = Depends(get_session),
+    db: Annotated[Session, Depends(get_session)],
 ):
     _save_revision(db, prompt_type, _validate_content(payload.content))
     return _current_prompt_response(db, prompt_type)
@@ -127,7 +127,7 @@ def update_prompt(
 
 @router.delete("/{prompt_type}")
 @limiter.limit("20/minute")
-def reset_prompt(request: Request, prompt_type: PromptType, db: Session = Depends(get_session)):
+def reset_prompt(request: Request, prompt_type: PromptType, db: Annotated[Session, Depends(get_session)]):
     """파일 기본값(resources/*.txt)으로 되돌린다. 초기화도 이력에 NULL 행으로 남긴다."""
     _save_revision(db, prompt_type, None)
     return _current_prompt_response(db, prompt_type)
@@ -136,8 +136,8 @@ def reset_prompt(request: Request, prompt_type: PromptType, db: Session = Depend
 @router.get("/{prompt_type}/history")
 def read_prompt_history(
     prompt_type: PromptType,
-    limit: int = Query(default=50, ge=1, le=200),
-    db: Session = Depends(get_session),
+    db: Annotated[Session, Depends(get_session)],
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ):
     rows = db.exec(
         select(PromptRevision)

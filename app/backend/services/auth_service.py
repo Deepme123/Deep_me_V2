@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from datetime import datetime
 from uuid import UUID
 
 from fastapi import HTTPException, Request, Response, status
 from sqlmodel import Session, select
 
 from app.backend.core.tokens import (
+    set_access_cookie as set_access_cookie_on,
     REFRESH_COOKIE_NAME,
     clear_refresh_cookie,
     create_access_token,
@@ -18,20 +18,20 @@ from app.backend.core.tokens import (
 )
 from app.backend.models.refresh_token import RefreshToken
 from app.backend.models.user import User
+from app.core.clock import utcnow
 
 
-async def _extract_refresh_token(request: Request) -> str | None:
+def _extract_refresh_token(request: Request) -> str | None:
     """Read refresh token from HttpOnly cookie only (no JSON/body fallback)."""
     return request.cookies.get(REFRESH_COOKIE_NAME) or None
 
 
-async def refresh_tokens(
+def refresh_tokens(
     *,
     request: Request,
     response: Response,
     db: Session,
     set_access_cookie: bool = False,
-    access_cookie_secure: bool = False,
     access_cookie_max_age: int = 0,
 ) -> dict:
     """
@@ -40,7 +40,7 @@ async def refresh_tokens(
     - Stores hashed refresh tokens only
     - Rotates RT and sets HttpOnly cookie
     """
-    rt = await _extract_refresh_token(request)
+    rt = _extract_refresh_token(request)
     if not rt:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token missing")
 
@@ -65,7 +65,7 @@ async def refresh_tokens(
     if rt_row.revoked_at is not None or rt_row.replaced_by is not None:
         for row in db.exec(select(RefreshToken).where(RefreshToken.user_id == rt_row.user_id)):
             if row.revoked_at is None:
-                row.revoked_at = datetime.utcnow()
+                row.revoked_at = utcnow()
         db.commit()
         clear_refresh_cookie(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token reused")
@@ -85,7 +85,7 @@ async def refresh_tokens(
     new_jti = new_refresh_jti()
     new_rt, new_exp = create_refresh_token(user.user_id, new_jti)
 
-    rt_row.revoked_at = datetime.utcnow()
+    rt_row.revoked_at = utcnow()
     rt_row.replaced_by = new_jti
 
     db.add(
@@ -103,14 +103,7 @@ async def refresh_tokens(
     set_refresh_cookie(response, new_rt)
 
     if set_access_cookie:
-        response.set_cookie(
-            key="access_token",
-            value=new_access,
-            httponly=True,
-            secure=access_cookie_secure,
-            max_age=access_cookie_max_age,
-            path="/",
-        )
+        set_access_cookie_on(response, new_access, max_age=access_cookie_max_age)
 
     return {
         "access_token": new_access,

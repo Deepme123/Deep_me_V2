@@ -14,6 +14,14 @@ load_dotenv(ROOT_DIR / ".env")
 load_dotenv(APP_DIR / ".env")
 
 
+# 모든 LLM 호출의 기본 모델. 서버는 LLM_MODEL로 정하고, 이 값은 그게 없을 때(로컬·테스트)만 쓴다.
+# 모델을 바꿀 때는 여기 한 곳만 고친다.
+DEFAULT_LLM_MODEL = "gpt-6-luna"
+# OpenAI 응답 실패 시 Chat Completions로 시도할 예비 모델(LLM_BACKUP_MODELS가 없을 때).
+# 메인과 같은 모델을 Chat으로 한 번 더, 그다음 다른 모델. gpt-4o 계열은 2027-01-14 종료(#159).
+DEFAULT_LLM_BACKUP_MODELS = (DEFAULT_LLM_MODEL, "gpt-5.4-mini-2026-03-17")
+
+
 @dataclass(frozen=True)
 class LLMSettings:
     provider: str

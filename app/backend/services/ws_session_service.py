@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
 from typing import Callable, TypeVar
 from uuid import UUID
 
@@ -12,6 +11,7 @@ from app.core.models.emotion import EmotionSession, EmotionStep
 from app.backend.schemas.emotion import EmotionCloseRequest
 from app.backend.services.convo_policy import ACTIVITY_STEP_TYPE, is_activity_turn
 from app.backend.services.ws_utils import transcript_rows_to_conversation
+from app.core.clock import utcnow
 
 T = TypeVar("T")
 
@@ -28,7 +28,7 @@ async def with_db(fn: Callable[[Session], T], *args, **kwargs) -> T:
 def create_emotion_session(db: Session, user_id: UUID | None) -> EmotionSession:
     session = EmotionSession(
         user_id=user_id,
-        started_at=datetime.utcnow(),
+        started_at=utcnow(),
         emotion_label=None,
         topic=None,
         trigger_summary=None,
@@ -144,7 +144,7 @@ def commit_full_turn(
         step_type="user",
         user_input=user_text,
         gpt_response="",
-        created_at=datetime.utcnow(),
+        created_at=utcnow(),
         insight_tag=None,
     )
     assistant_step = EmotionStep(
@@ -153,7 +153,7 @@ def commit_full_turn(
         step_type="assistant",
         user_input="",
         gpt_response=assistant_text,
-        created_at=datetime.utcnow(),
+        created_at=utcnow(),
         insight_tag=None,
     )
     db.add(user_step)
@@ -166,7 +166,7 @@ def commit_full_turn(
             step_type=ACTIVITY_STEP_TYPE,
             user_input="",
             gpt_response="",
-            created_at=datetime.utcnow(),
+            created_at=utcnow(),
             insight_tag=None,
         )
         db.add(marker)
@@ -183,7 +183,7 @@ def commit_opening_message(db: Session, session_id: UUID, assistant_text: str) -
         step_type="assistant",
         user_input="",
         gpt_response=assistant_text,
-        created_at=datetime.utcnow(),
+        created_at=utcnow(),
         insight_tag=None,
     )
     db.add(step)
@@ -193,7 +193,7 @@ def commit_opening_message(db: Session, session_id: UUID, assistant_text: str) -
 def close_session_record(db: Session, session_id: UUID, payload: EmotionCloseRequest) -> None:
     session = db.get(EmotionSession, session_id)
     if session:
-        session.ended_at = datetime.utcnow()
+        session.ended_at = utcnow()
         if payload.emotion_label:
             session.emotion_label = payload.emotion_label
         if payload.topic:
@@ -219,7 +219,7 @@ def append_step_marker(db: Session, session_id: UUID, step_type: str) -> None:
         step_type=step_type,
         user_input="",
         gpt_response="",
-        created_at=datetime.utcnow(),
+        created_at=utcnow(),
         insight_tag=None,
     )
     db.add(marker)

@@ -15,6 +15,7 @@ from app.backend.services.deletion_notify import (
     notify_deletion_requested,
 )
 from app.core.models.emotion import EmotionSession, EmotionStep
+from app.core.clock import utcnow
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ def schedule_account_deletion(db: Session, user: User, reason_codes: list[int]) 
     """
     newly_requested = user.deletion_requested_at is None
     if newly_requested:
-        user.deletion_requested_at = datetime.utcnow()
+        user.deletion_requested_at = utcnow()
         db.add(DeletionFeedback(user_id=user.user_id, reason_codes=reason_codes))
         user.email = f"deleted+{user.user_id}@deepme.invalid"
         db.add(user)
@@ -47,7 +48,7 @@ def schedule_account_deletion(db: Session, user: User, reason_codes: list[int]) 
             RefreshToken.revoked_at.is_(None),
         )
     ):
-        row.revoked_at = datetime.utcnow()
+        row.revoked_at = utcnow()
 
     db.commit()
 
@@ -147,7 +148,7 @@ def sweep_due_account_deletions(db: Session) -> int:
     걸려 전체 삭제 파이프라인이 무기한 막힐 수 있다. 유저별로 격리해서 한
     명의 실패가 다른 유저의 삭제를 막지 않도록 한다.
     """
-    cutoff = datetime.utcnow() - timedelta(minutes=ACCOUNT_DELETION_GRACE_MINUTES)
+    cutoff = utcnow() - timedelta(minutes=ACCOUNT_DELETION_GRACE_MINUTES)
     due_users = db.exec(
         select(User).where(
             User.deletion_requested_at.is_not(None),
@@ -164,7 +165,7 @@ def sweep_due_account_deletions(db: Session) -> int:
             log.info("account deletion sweep: deleting user_id=%s", user_id)
             delete_account(db, user)
             deleted += 1
-            notify_deletion_completed(user_id, requested_at, datetime.utcnow())
+            notify_deletion_completed(user_id, requested_at, utcnow())
         except Exception:
             log.exception(
                 "account deletion sweep: failed to delete user_id=%s — skipping this cycle",

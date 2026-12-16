@@ -177,10 +177,11 @@ class TestDocsOnlyPushSkipsDeploy:
         assert is_docs_only_push([{"modified": ["README.md"]}], **{flag: True}) is False
 
     @staticmethod
-    def _run(monkeypatch, commits, **extra):
+    def _run(monkeypatch, commits, branch="main", sent=None, **extra):
         from app.backend.routers import deploy_webhook
 
         triggered = []
+        sent: list = [] if sent is None else sent
 
         def _client(*args, **kwargs):
             kwargs["transport"] = httpx.MockTransport(lambda request: triggered.append(request) or httpx.Response(200))
@@ -190,13 +191,13 @@ class TestDocsOnlyPushSkipsDeploy:
         monkeypatch.setattr(deploy_webhook.httpx, "AsyncClient", _client)
 
         async def _fake_send(payload, url):
-            return None
+            sent.append(url)
 
         monkeypatch.setattr(deploy_webhook, "_send_discord", _fake_send)
         monkeypatch.setattr(deploy_webhook, "_signature_required_and_valid", lambda *_a: True)
-        monkeypatch.setitem(deploy_webhook.ENV_CONFIGS["test"], "deploy_hook", "https://api.render.com/deploy/srv-x?key=k")
+        monkeypatch.setitem(deploy_webhook.ENV_CONFIGS["prod"], "deploy_hook", "https://api.render.com/deploy/srv-x?key=k")
         payload = {
-            "ref": "refs/heads/develop",
+            "ref": f"refs/heads/{branch}",
             "head_commit": {"id": "abcdef1234", "message": "msg", "author": {"name": "me"}},
             "commits": commits,
             **extra,
@@ -212,3 +213,19 @@ class TestDocsOnlyPushSkipsDeploy:
 
     def test_docs_only_force_push_triggers_render(self, monkeypatch):
         assert len(self._run(monkeypatch, [{"modified": ["README.md"]}], forced=True)) == 1
+
+    # 테스트 서버는 Oracle 워크플로가 배포한다. develop push는 Render를 부르지 않는다(#155).
+    def test_develop_push_does_not_trigger_render(self, monkeypatch, caplog):
+        import logging
+
+        sent: list = []
+        with caplog.at_level(logging.INFO):
+            triggered = self._run(monkeypatch, [{"modified": ["app/main.py"]}], branch="develop", sent=sent)
+        assert triggered == [] and sent == []
+        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+    # 대조: 같은 방식으로 main push는 Render를 부르고 Discord로 알린다(위 단언이 알림을 잡아낼 수 있음을 보인다).
+    def test_main_push_triggers_render_and_notifies(self, monkeypatch):
+        sent: list = []
+        assert len(self._run(monkeypatch, [{"modified": ["app/main.py"]}], sent=sent)) == 1
+        assert len(sent) >= 1

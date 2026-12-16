@@ -51,3 +51,19 @@ def add_analysis_card():
         return card
 
     return _add
+
+
+@pytest.fixture
+def wait_until():
+    """조건이 참이 될 때까지 기다린다. 서버가 이벤트를 보낸 뒤에 하는 작업은 연결을 연 채 이걸로 기다린다
+    (받자마자 닫으면 병렬 실행처럼 느릴 때 그 작업이 끝나기 전에 확인하거나 취소된다)."""
+    import time
+
+    def _wait(predicate, *, timeout: float = 5.0, interval: float = 0.02, message: str = "조건이 제때 충족되지 않음"):
+        deadline = time.monotonic() + timeout
+        while not predicate():
+            if time.monotonic() > deadline:
+                raise AssertionError(message)
+            time.sleep(interval)
+
+    return _wait

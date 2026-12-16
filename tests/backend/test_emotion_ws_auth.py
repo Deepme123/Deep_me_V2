@@ -6,8 +6,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 os.environ.setdefault("DATABASE_URL", "sqlite:///./test_ws_auth.db")
 os.environ.setdefault("JWT_SECRET_KEY", "test-ws-auth-secret")
@@ -88,7 +90,7 @@ def test_websocket_accepts_access_token_cookie(monkeypatch):
 
     with client.websocket_connect(
         "/ws/emotion",
-        headers={"cookie": "access_token=cookie-token"},
+        headers={"cookie": "access_token=cookie-token", "origin": "http://localhost:5173"},
     ) as ws:
         open_event = ws.receive_json()
         greeting_events = [ws.receive_json() for _ in range(3)]
@@ -97,4 +99,21 @@ def test_websocket_accepts_access_token_cookie(monkeypatch):
     assert open_event["session_id"] == str(session_id)
     assert [e["type"] for e in greeting_events] == ["message_start", "message", "message_end"]
     assert greeting_events[1]["message"] == "테스트 인사말"
+
+
+# 쿠키는 브라우저가 자동으로 붙이므로, 허용하지 않은 사이트가 연 연결은 인증 전에 끊는다.
+def test_websocket_cookie_auth_from_other_site_is_closed(monkeypatch):
+    monkeypatch.setenv("CORS_ALLOW_ORIGINS", "http://localhost:5173")
+    app = FastAPI()
+    app.include_router(emotion_ws.router)
+    client = TestClient(app)
+
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect(
+            "/ws/emotion",
+            headers={"cookie": "access_token=cookie-token", "origin": "https://evil.example"},
+        ) as ws:
+            ws.receive_json()
+
+    assert exc.value.code == 4403
 

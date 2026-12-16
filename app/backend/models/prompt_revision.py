@@ -3,6 +3,7 @@ from typing import Optional
 
 from sqlalchemy import Column, Text
 from sqlmodel import SQLModel, Field
+from app.core.clock import utcnow
 
 
 class PromptRevision(SQLModel, table=True):
@@ -19,4 +20,4 @@ class PromptRevision(SQLModel, table=True):
     revision_id: Optional[int] = Field(default=None, primary_key=True)
     prompt_type: str = Field(max_length=16, index=True)
     content: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utcnow)

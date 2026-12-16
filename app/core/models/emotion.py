@@ -3,6 +3,7 @@ from sqlalchemy import JSON, Column, ForeignKey, Index, UniqueConstraint
 from typing import Any, Optional, List
 from uuid import UUID, uuid4
 from datetime import datetime
+from app.core.clock import utcnow
 
 # 1. 감정 세션 모델
 class EmotionSession(SQLModel, table=True):
@@ -10,7 +11,7 @@ class EmotionSession(SQLModel, table=True):
 
     session_id: UUID = Field(default_factory=uuid4, primary_key=True)
     user_id: UUID = Field(foreign_key="user.user_id")
-    started_at: datetime = Field(default_factory=datetime.utcnow)
+    started_at: datetime = Field(default_factory=utcnow)
     ended_at: Optional[datetime] = None
 
     emotion_label: Optional[str] = None
@@ -53,7 +54,7 @@ class EmotionStep(SQLModel, table=True):
     step_type: str
     user_input: str
     gpt_response: str
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utcnow)
 
     insight_tag: Optional[str] = None
 

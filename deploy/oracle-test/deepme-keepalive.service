@@ -1,0 +1,11 @@
+[Unit]
+Description=Keep CPU p95 above Oracle Always Free idle threshold (vCPU 1 busy for 120 min)
+
+[Service]
+Type=oneshot
+Nice=19
+CPUWeight=1
+IOWeight=1
+DynamicUser=yes
+ExecStart=/usr/bin/timeout 120m /bin/sh -c 'while :; do :; done'
+SuccessExitStatus=124

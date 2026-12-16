@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import Column, JSON
 from sqlmodel import SQLModel, Field
+from app.core.clock import utcnow
 
 
 class DeletionFeedback(SQLModel, table=True):
@@ -19,4 +20,4 @@ class DeletionFeedback(SQLModel, table=True):
     feedback_id: UUID = Field(default_factory=uuid4, primary_key=True)
     user_id: UUID = Field(index=True)
     reason_codes: List[int] = Field(sa_column=Column(JSON, nullable=False))
-    created_at: datetime = Field(default_factory=datetime.utcnow, index=True)
+    created_at: datetime = Field(default_factory=utcnow, index=True)

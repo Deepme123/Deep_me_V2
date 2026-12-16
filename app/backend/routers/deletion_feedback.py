@@ -18,6 +18,7 @@ from app.backend.core.rate_limit import limiter
 from app.backend.models.deletion_feedback import DeletionFeedback
 from app.backend.schemas.user import VALID_REASON_CODES
 from app.db.session import get_session
+from typing import Annotated
 
 ADMIN_API_SECRET = os.getenv("ADMIN_API_SECRET", "")
 
@@ -42,7 +43,7 @@ router = APIRouter(
 
 @router.get("/summary")
 @limiter.limit("10/minute")
-def get_deletion_feedback_summary(request: Request, db: Session = Depends(get_session)):
+def get_deletion_feedback_summary(request: Request, db: Annotated[Session, Depends(get_session)]):
     rows = db.exec(select(DeletionFeedback.reason_codes)).all()
 
     counts: Counter[int] = Counter()
@@ -57,7 +58,7 @@ def get_deletion_feedback_summary(request: Request, db: Session = Depends(get_se
 
 @router.get("/export")
 @limiter.limit("10/minute")
-def export_deletion_feedback(request: Request, db: Session = Depends(get_session)):
+def export_deletion_feedback(request: Request, db: Annotated[Session, Depends(get_session)]):
     rows = db.exec(
         select(DeletionFeedback).order_by(DeletionFeedback.created_at.desc())
     ).all()

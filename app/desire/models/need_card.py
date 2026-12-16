@@ -4,6 +4,7 @@ from typing import List, Optional
 
 from sqlmodel import SQLModel, Field, Relationship
 from sqlalchemy import Column, ForeignKey, JSON
+from app.core.clock import utcnow
 
 
 class NeedCardResult(SQLModel, table=True):
@@ -17,7 +18,7 @@ class NeedCardResult(SQLModel, table=True):
             index=True,
         )
     )
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utcnow)
 
     scores: List["NeedCardScore"] = Relationship(back_populates="result")
 
@@ -62,4 +63,4 @@ class UserNeedSelection(SQLModel, table=True):
             index=True,
         ),
     )
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utcnow)

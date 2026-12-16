@@ -1,39 +1,25 @@
 # app/routers/emotion.py
-from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session, select
 
-from app.backend.core.prompt_loader import get_system_prompt, get_task_prompt
-from app.db.session import get_session
+# 아래 상세 조회 라우트 이름이 get_session이라, DB 세션 의존성은 다른 이름으로 가져온다(같은 이름이면 그 뒤 라우트가 라우트 함수를 의존성으로 씀).
+from app.db.session import get_session as get_db_session
 from app.core.auth import get_current_user_optional
 from app.core.models.emotion import EmotionSession, EmotionStep
-from app.backend.services.close_policy import (
-    extract_end_session_marker,
-)
 from app.backend.schemas.emotion import (
     ActiveSessionResponse,
-    EmotionSessionCreate,
     EmotionSessionRead,
-    EmotionStepCreate,
-    EmotionStepGenerateInput,
-    EmotionStepRead,
 )
-from app.backend.services.convo_policy import (
-    ACTIVITY_STEP_TYPE,
-    _max_step_order,
-    is_activity_turn,
-)
-from app.backend.services.llm_service import generate_noa_response
-from app.backend.services.ws_utils import transcript_rows_to_conversation
 from app.backend.services.web_test_user import resolve_emotion_user_id
+from typing import Annotated
 
 router = APIRouter(prefix="/emotion", tags=["Emotion"])
 
 
 def _emotion_user_id(
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db_session),
     current_user: str | None = Depends(get_current_user_optional),
 ) -> UUID:
     return resolve_emotion_user_id(db, current_user)
@@ -41,8 +27,8 @@ def _emotion_user_id(
 
 @router.get("/sessions/active", response_model=ActiveSessionResponse)
 def get_active_session(
-    db: Session = Depends(get_session),
-    emotion_user_id: UUID = Depends(_emotion_user_id),
+    db: Annotated[Session, Depends(get_db_session)],
+    emotion_user_id: Annotated[UUID, Depends(_emotion_user_id)],
 ):
     """진행 중인 세션(ended_at IS NULL) 중 가장 최근 것과 대화 내역을 반환합니다."""
     sess = db.exec(
@@ -66,10 +52,10 @@ def get_active_session(
 
 @router.get("/sessions", response_model=list[EmotionSessionRead])
 def list_sessions(
-    db: Session = Depends(get_session),
-    emotion_user_id: UUID = Depends(_emotion_user_id),
-    limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    db: Annotated[Session, Depends(get_db_session)],
+    emotion_user_id: Annotated[UUID, Depends(_emotion_user_id)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
     from app.analyze.models import AnalysisCard
     from app.analyze.services.card_content import has_meaningful_content
@@ -121,159 +107,10 @@ def list_sessions(
 @router.get("/sessions/{session_id}", response_model=EmotionSessionRead)
 def get_session(
     session_id: UUID,
-    db: Session = Depends(get_session),
-    emotion_user_id: UUID = Depends(_emotion_user_id),
+    db: Annotated[Session, Depends(get_db_session)],
+    emotion_user_id: Annotated[UUID, Depends(_emotion_user_id)],
 ):
     sess = db.get(EmotionSession, session_id)
     if not sess or sess.user_id != emotion_user_id:
         raise HTTPException(status_code=404, detail="session not found")
     return sess
-
-
-@router.get("/steps", response_model=list[EmotionStepRead])
-def list_steps(
-    session_id: UUID = Query(...),
-    limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
-    db: Session = Depends(get_session),
-    emotion_user_id: UUID = Depends(_emotion_user_id),
-):
-    sess = db.get(EmotionSession, session_id)
-    if not sess or sess.user_id != emotion_user_id:
-        raise HTTPException(status_code=404, detail="session not found")
-
-    stmt = (
-        select(EmotionStep)
-        .where(EmotionStep.session_id == session_id)
-        .order_by(EmotionStep.step_order)
-        .limit(limit)
-        .offset(offset)
-    )
-    return db.exec(stmt).all()
-
-
-@router.post("/sessions", response_model=EmotionSessionRead)
-def create_emotion_session(
-    session_data: EmotionSessionCreate,
-    db: Session = Depends(get_session),
-    emotion_user_id: UUID = Depends(_emotion_user_id),
-):
-    if session_data.user_id and session_data.user_id != emotion_user_id:
-        raise HTTPException(status_code=403, detail="user_id mismatch")
-
-    new_session = EmotionSession(
-        **session_data.dict(exclude={"user_id"}),
-        user_id=emotion_user_id,
-    )
-    db.add(new_session)
-    db.commit()
-    db.refresh(new_session)
-    return new_session
-
-
-@router.post("/steps", response_model=EmotionStepRead)
-def create_emotion_step(
-    step: EmotionStepCreate,
-    db: Session = Depends(get_session),
-    emotion_user_id: UUID = Depends(_emotion_user_id),
-):
-    sess = db.get(EmotionSession, step.session_id)
-    if not sess or sess.user_id != emotion_user_id:
-        raise HTTPException(status_code=404, detail="session not found")
-
-    new_step = EmotionStep(
-        session_id=step.session_id,
-        step_order=step.step_order,
-        step_type=step.step_type,
-        user_input=step.user_input,
-        gpt_response=step.gpt_response,
-        created_at=datetime.utcnow(),
-        insight_tag=step.insight_tag,
-    )
-    db.add(new_step)
-    db.commit()
-    db.refresh(new_step)
-    return new_step
-
-
-@router.post("/steps/generate", response_model=EmotionStepRead)
-def generate_emotion_step(
-    input_data: EmotionStepGenerateInput,
-    db: Session = Depends(get_session),
-    emotion_user_id: UUID = Depends(_emotion_user_id),
-):
-    if input_data.session_id is None:
-        raise HTTPException(status_code=400, detail="session_id is required")
-
-    sess = db.get(EmotionSession, input_data.session_id)
-    if not sess or sess.user_id != emotion_user_id:
-        raise HTTPException(status_code=404, detail="session not found")
-
-    # ?”’ ?œë„ ì´ˆê³¼ ê°€??(LLM ?¸ì¶œ ?„ì— ì°¨ë‹¨)
-    recent_all = db.exec(
-        select(EmotionStep)
-        .where(EmotionStep.session_id == input_data.session_id)
-        .order_by(EmotionStep.step_order)
-    ).all()
-
-    # ?œìŠ¤???„ë¡¬?„íŠ¸ ì¡°ë¦½
-    system_prompt = get_system_prompt()
-    activity_turn = is_activity_turn(
-        user_text=input_data.user_input,
-        db=db,
-        session_id=input_data.session_id,
-        steps=recent_all,
-    )
-    task_prompt = get_task_prompt() if activity_turn else None
-
-    # LLM ?‘ë‹µ ?ì„±
-    convo = transcript_rows_to_conversation(recent_all) + [("user", input_data.user_input)]
-    response = generate_noa_response(
-        system_prompt=system_prompt,
-        task_prompt=task_prompt,
-        conversation=convo,
-        temperature=input_data.temperature,
-        max_tokens=input_data.max_completion_tokens,
-    )
-    response, _end_by_token = extract_end_session_marker(response)
-
-    # ?¤í… ?€???œë²„?ì„œ step_order ë¶€?? ??WebSocketê³??™ì¼???œì„œ(user?’assistant?’activity)
-    current_max_order = _max_step_order(db, input_data.session_id)
-    next_order = current_max_order + 1
-    user_step = EmotionStep(
-        session_id=input_data.session_id,
-        step_order=next_order,
-        step_type="user",
-        user_input=input_data.user_input,
-        gpt_response="",
-        created_at=datetime.utcnow(),
-        insight_tag=input_data.insight_tag,
-    )
-    assistant_step = EmotionStep(
-        session_id=input_data.session_id,
-        step_order=next_order + 1,
-        step_type="assistant",
-        user_input="",
-        gpt_response=response,
-        created_at=datetime.utcnow(),
-        insight_tag=None,
-    )
-    db.add(user_step)
-    db.add(assistant_step)
-
-    if activity_turn:
-        marker = EmotionStep(
-            session_id=input_data.session_id,
-            step_order=next_order + 2,
-            step_type=ACTIVITY_STEP_TYPE,
-            user_input="",
-            gpt_response="",
-            created_at=datetime.utcnow(),
-            insight_tag=None,
-        )
-        db.add(marker)
-
-    # ì¢…ë£Œ ?´ì´ë©??¸ì…˜ ì¢…ë£Œ ?€?„ìŠ¤?¬í”„ ?¤ì •
-    db.commit()
-    db.refresh(assistant_step)
-    return assistant_step

@@ -9,9 +9,12 @@ _HIGH = [p.replace(" ", "") for p in ["나는 죽", "곧 끝낼", "방법을 찾
 
 def score(text: str) -> str:
     t = (text or "").replace(" ", "")
-    if any(k in t for k in _HIGH): return "HIGH"
-    if any(k in t for k in _MEDIUM): return "MEDIUM"
-    if any(k in t for k in _LOW): return "LOW"
+    if any(k in t for k in _HIGH):
+        return "HIGH"
+    if any(k in t for k in _MEDIUM):
+        return "MEDIUM"
+    if any(k in t for k in _LOW):
+        return "LOW"
     return "NONE"
 
 def risk_from_payload(payload: dict) -> tuple[bool, str]:

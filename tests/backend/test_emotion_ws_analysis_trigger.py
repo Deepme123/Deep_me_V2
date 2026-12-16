@@ -189,7 +189,7 @@ def ws_harness(monkeypatch):
             "summary": "analysis summary",
         }
 
-    async def fake_generate_need_card_async(_session_id):
+    async def fake_generate_need_card_async(_session_id, **_kwargs):
         # 실제 구현은 session_scope()로 진짜 DB에 접근하는 백그라운드 스레드 작업이라,
         # 목킹하지 않으면 매 테스트마다 스키마 없는 실DB에 쿼리를 날리다 실패하고
         # (테스트 웹소켓 종료 타이밍과 겹쳐) 간헐적으로 CancelledError를 유발했다.
