@@ -25,9 +25,9 @@ logger = logging.getLogger(__name__)
 # ──────────────────────────────────────────────
 # 환경변수
 # ──────────────────────────────────────────────
-# GitHub는 브랜치 필터링 없이 모든 push 이벤트를 이 엔드포인트로 보내므로,
-# main → 운영 / develop → 테스트로 라우팅하는 건 코드에서 처리한다.
-BRANCH_ENV_MAP = {"main": "prod", "develop": "test"}
+# GitHub는 브랜치 필터링 없이 모든 push 이벤트를 이 엔드포인트로 보내므로, 라우팅은 코드에서 처리한다.
+# main → Render 운영만. develop(테스트 서버)은 Oracle 워크플로(deploy-test.yml)가 배포한다(#155).
+BRANCH_ENV_MAP = {"main": "prod"}
 
 # GitHub push 웹훅의 commits는 최대 2048개다. 그 이상이면 빠진 커밋의 파일을 알 수 없어 배포한다.
 _PUSH_PAYLOAD_COMMIT_LIMIT = 2048
@@ -59,13 +59,6 @@ ENV_CONFIGS: dict[str, dict[str, str]] = {
         "api_key": os.getenv("RENDER_API_KEY_PROD", ""),
         "service_id": os.getenv("RENDER_SERVICE_ID_PROD", ""),
         "discord": os.getenv("DISCORD_WEBHOOK_URL_PROD", ""),
-    },
-    "test": {
-        "label": "테스트",
-        "deploy_hook": os.getenv("RENDER_DEPLOY_HOOK_URL_TEST", ""),
-        "api_key": os.getenv("RENDER_API_KEY_TEST", ""),
-        "service_id": os.getenv("RENDER_SERVICE_ID_TEST", ""),
-        "discord": os.getenv("DISCORD_WEBHOOK_URL_TEST", ""),
     },
 }
 
@@ -142,7 +135,7 @@ async def _run_pipeline(payload: dict, signature: str, raw_body: bytes) -> None:
         logger.warning("GitHub 웹훅 서명 검증 실패 — 무시")
         return
 
-    # 2. main(운영)/develop(테스트) push인지 확인
+    # 2. main(운영) push인지 확인. 그 외(develop 포함)는 건너뜀
     ref = payload.get("ref", "")
     branch = ref.replace("refs/heads/", "")
     env_name = BRANCH_ENV_MAP.get(branch)
