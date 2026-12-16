@@ -15,7 +15,6 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 from app.core.clock import utcnow
 
@@ -69,8 +68,10 @@ def _add_session(db: Session, user_id: UUID, *, user_turns: int, ended: bool = F
 
 
 @pytest.fixture
-def ws_app(monkeypatch):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+def ws_app(monkeypatch, tmp_path):
+    # 파일 SQLite에 스레드마다 별도 연결(기본 풀)을 쓴다. 메모리 SQLite + StaticPool은 모든 스레드가 연결 하나를 같이 써서,
+    # 두 WS 연결이 동시에 DB를 쓰는 테스트에서 트랜잭션이 섞여 방금 쓴 행이 안 보이는 일이 CI에서 났다(#163). 운영 Postgres처럼 연결을 나눈다.
+    engine = create_engine(f"sqlite:///{tmp_path / 'ws.db'}", connect_args={"check_same_thread": False, "timeout": 30})
     SQLModel.metadata.create_all(engine)
     with Session(engine) as db:
         user_id = _add_user(db)
@@ -96,7 +97,8 @@ def ws_app(monkeypatch):
 
     app = FastAPI()
     app.include_router(emotion_ws.router)
-    return TestClient(app), engine, user_id, other_id
+    yield TestClient(app), engine, user_id, other_id
+    engine.dispose()
 
 
 def _connect_and_read(client: TestClient, query: str = "") -> tuple[dict, dict]:
@@ -200,7 +202,7 @@ def test_message_after_resume_continues_history_in_same_session(ws_app, monkeypa
 
 def _signal_after_ended_check(monkeypatch) -> threading.Event:
     """재연결 서버는 open_ok를 보낸 뒤 세션이 닫혔는지 DB에서 확인한다. 그 확인이 끝나(세션 정리까지) 신호를 준다.
-    이 엔진은 연결 하나를 스레드끼리 같이 써서, 확인 도중에 테스트가 DB를 바꾸면 서버 쪽 정리(롤백)에 지워질 수 있다."""
+    그 확인보다 먼저 테스트가 세션을 닫으면 확인이 바로 종료를 다시 보내, 다른 경로(끊긴 사이 닫힌 세션에 재연결)를 시험하게 된다."""
     checked = threading.Event()
     original_with_db = emotion_ws.session_with_db
     ended_check = emotion_ws.session_is_session_ended
