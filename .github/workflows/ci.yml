@@ -131,3 +131,15 @@ jobs:
 
       - name: Check for model/migration drift
         run: alembic check
+
+  # 운영 서버 외부 감시 Cloudflare Worker(workers/health-cron). 의존성 없는 JS라 러너 기본 node만 쓴다.
+  health-cron:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Test
+        run: node --test workers/health-cron/test/index.test.mjs

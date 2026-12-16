@@ -15,6 +15,7 @@ Oracle 배포는 CI를 통과한 커밋만 배포합니다. Render 운영 배포
 | `lint` | `ruff check .`(ruff 0.17.6 고정, 규칙은 `pyproject.toml`) |
 | `test` | `pip install -r requirements.txt` → `pytest tests/ -v` |
 | `migrations` | Postgres 16 서비스 컨테이너 기동 → `alembic upgrade head` → `alembic check`(모델 ↔ 마이그레이션 드리프트 검사) |
+| `health-cron` | `node --test workers/health-cron/test/index.test.mjs`(운영 서버 외부 감시 Worker) |
 
 `lint`는 오류 규칙(E4·E7·E9·F)과 FastAPI 권장 패턴(`FAST`: 의존성은 `Annotated`로), async 안의 블로킹 호출(`ASYNC`),
 `datetime.utcnow()` 금지(`DTZ003`, 대신 `app.core.clock.utcnow()`)를 검사합니다. 로컬에서는 `uvx ruff@0.17.6 check .`로 같은 검사를 돌립니다.

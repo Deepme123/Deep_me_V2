@@ -45,6 +45,7 @@ Deep_me_V2/
 ├── alembic/                # DB 마이그레이션
 ├── deploy/oracle-test/     # Oracle 테스트 VM 배포 스크립트·systemd 유닛
 ├── deploy/oracle-prod/     # Oracle 운영 VM 배포 설정·백업·알림·로그 설정
+├── workers/health-cron/   # 운영 서버 외부 생존 감시(Cloudflare Worker)
 ├── scripts/                # 운영 보조 스크립트
 ├── .github/workflows/      # CI(ci.yml), Oracle 배포(deploy-test.yml·deploy-prod.yml → 공용 deploy-oracle.yml)
 ├── tests/                  # 테스트 모음
@@ -211,6 +212,7 @@ pytest --cov=app --cov-report=term-missing
 - [docs/handover/COMMIT_HISTORY.md](docs/handover/COMMIT_HISTORY.md) — 커밋 이력(2026-05-10 생성)
 - [deploy/oracle-test/README.md](deploy/oracle-test/README.md) — Oracle 테스트 서버 구성·배포
 - [deploy/oracle-prod/README.md](deploy/oracle-prod/README.md) — Oracle 운영 VM 구성·배포·백업
+- [workers/health-cron/README.md](workers/health-cron/README.md) — 운영 서버 외부 감시(Cloudflare Worker)
 
 ## 중요 사항
 
