@@ -5,7 +5,6 @@ import os
 from typing import List
 from uuid import UUID
 
-from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app.core.models.emotion import EmotionStep
@@ -13,19 +12,10 @@ from app.core.clock import utcnow
 
 # 정책 상수
 ACTIVITY_STEP_TYPE = os.getenv("ACTIVITY_STEP_TYPE", "activity_suggest")
-# 정책 상수 (단일 소스: POLICY_MAX_TURNS, 하위 호환: SESSION_MAX_TURNS)
-POLICY_MAX_TURNS = int(
-    os.getenv("POLICY_MAX_TURNS") or os.getenv("SESSION_MAX_TURNS", "20")
-)
-SESSION_MAX_TURNS = POLICY_MAX_TURNS
 
 __all__ = [
     "is_activity_turn",
-    "is_closing_turn",
     "mark_activity_injected",
-    "_turn_count",
-    "POLICY_MAX_TURNS",
-    "SESSION_MAX_TURNS",  # ← 내보내기 추가
 ]
 
 
@@ -56,23 +46,6 @@ def _already_fired(db: Session, session_id: UUID) -> bool:
 
 # ──────────────────────────────────────────────────────────────────────────────
 # 공개 API
-
-def _turn_count(db: Session, session_id: UUID) -> int:
-    """
-    턴 수 계산. 간단히 user 스텝 수를 턴으로 본다.
-    (emotion_ws에서 user→assistant 순으로 2개씩 추가하므로 대략적인 세션 길이 판단에 충분)
-    """
-    c = db.exec(
-        select(func.count())
-        .select_from(EmotionStep)
-        .where(
-            EmotionStep.session_id == session_id,
-            EmotionStep.step_type == "user",
-        )
-    ).first()
-    if isinstance(c, tuple):
-        c = c[0]
-    return int(c or 0)
 
 def mark_activity_injected(db: Session, session_id: UUID) -> None:
     """
@@ -133,11 +106,3 @@ def is_activity_turn(
 
     return False
 
-def is_closing_turn(db: Session, session_id: UUID) -> bool:
-    """
-    세션 종료 안내(권유)를 할지 여부.
-    기본 정책: 턴 수가 최대치에 근접하면 True.
-    - POLICY_MAX_TURNS - 1 이상이면 종료 권유 시도
-    """
-    turns = _turn_count(db, session_id)
-    return turns >= max(1, POLICY_MAX_TURNS - 1)
