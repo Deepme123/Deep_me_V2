@@ -48,7 +48,12 @@
   sudo systemctl daemon-reload && sudo systemctl enable --now deepme-backup.timer
   sudo systemctl start deepme-backup.service && journalctl -u deepme-backup -n 5   # 한 번 돌려 확인
   ```
-- 실패해도 알림이 없다. `journalctl -u deepme-backup`과 `/var/backups/deepme`의 최신 파일 날짜로 확인한다.
+- 실패하면 `OnFailure=deepme-alert@%n.service`가 Discord 오류 채널(`prod.env`의 `DISCORD_ERROR_WEBHOOK_URL`)에 유닛 이름·시각만 알린다(로그 내용은 싣지 않음). 원인은 `journalctl -u deepme-backup`.
+  ```bash
+  sudo apt-get install -y jq   # 알림 본문 작성
+  sudo install -m 755 -o root -g root deepme-alert.sh /usr/local/sbin/deepme-alert
+  sudo install -m 644 deepme-alert@.service /etc/systemd/system/ && sudo systemctl daemon-reload
+  ```
 - 암호화 공개 키는 `/etc/deepme/backup-recipient.txt`. **복호화 키는 VM에 없다**(관리자 PC 보관). 백업에는 사용자 대화 원문이 들어 있다.
 - 복원: 관리자 PC에서 버킷의 파일을 받아(`oci os object get --bucket-name deepme-prod-backup --name <파일> --file <파일>`) `age -d -i <키> 파일.dump.age > deepme.dump` → Postgres 17의 `pg_restore`.
 - **버킷 권한**(콘솔에서 생성, 컴파트먼트는 루트 하나):
@@ -56,6 +61,21 @@
   - 정책 `deepme-prod-backup`: 그 동적 그룹이 이 버킷에 `OBJECT_CREATE`·`OBJECT_INSPECT`만, 버킷은 `read`. VM은 지우기·덮어쓰기·내려받기를 못 해서 VM이 털려도 바깥 백업은 지울 수 없다(인스턴스 주체로 실측, 거부는 404로 온다).
   - 버킷 수명주기 규칙 `delete-after-30d`(30일 뒤 삭제)와, 그 규칙을 서비스가 실행하게 하는 정책 `objectstorage-lifecycle`(`objectstorage-ap-tokyo-1`에 조회·삭제 권한).
 - 보관: VM 안 14일, 버킷 30일. 버킷은 같은 리전(도쿄)이라 리전 전체 장애에는 대비하지 않는다.
+
+## 로그
+
+- VM 안: journald 1GB·30일(`journalctl -u deepme-prod`).
+- VM 밖: rsyslog가 앱(uvicorn) 로그를 `/var/log/deepme/app.log`에도 쓰고(`30-deepme-app.conf`, 7일 순환 `deepme-logrotate`), VM에 기본 설치된
+  Oracle Cloud Agent의 `unified-monitoring-agent`가 그 파일을 OCI Logging 로그 그룹 `deepme-prod`의 커스텀 로그 `app`(30일 보관)으로 보낸다(#119).
+  콘솔 Observability & Management → Logging → Search. 저장 월 10GB까지 무료이고 지금 양은 그 몇 %다.
+  ```bash
+  sudo install -d -m 750 -o syslog -g adm /var/log/deepme
+  sudo install -m 644 30-deepme-app.conf /etc/rsyslog.d/30-deepme-app.conf && sudo systemctl restart rsyslog
+  sudo install -m 644 deepme-logrotate /etc/logrotate.d/deepme
+  ```
+- 콘솔에서 만든 것: 동적 그룹 `deepme-prod-logging`(이 VM), 정책 `deepme-prod-logging`(`use log-content`), 로그 그룹 `deepme-prod`, 에이전트 설정 `deepme-prod`(경로 `/var/log/deepme/app.log` → 로그 `app`).
+  에이전트 설정 경로는 `/`로 시작해야 한다(콘솔에서 `/` 없이 들어간 적이 있음). VM이 받은 설정은 `/etc/unified-monitoring-agent/conf.d/fluentd_config/fluentd.conf`.
+- 보내는 것은 앱 로그뿐이다. 앱 로그에는 대화 원문을 남기지 않는다(`FLOW_MEMO_LOG` 기본 꺼짐, 웹 WS 토큰 쿼리 가림).
 
 ## 되돌리기
 
@@ -67,7 +87,7 @@
 
 - 회수 방지 타이머(`deepme-keepalive.timer`, 테스트 서버와 같은 파일), journald 1GB·30일
 - iptables 80·443 허용(`netfilter-persistent save`)
-- env: `DEPLOY_ENV=prod`. Discord 웹훅 값(오류·탈퇴 알림)은 전환 때 넣는다. 지금 넣으면 Render 운영과 알림이 두 번 간다.
+- env: `DEPLOY_ENV=prod`. 오류 알림(`DISCORD_ERROR_WEBHOOK_URL`)은 2026-12-16에 넣었다(이 VM에서 난 오류만 가므로 Render와 겹치지 않음. `DEPLOY_ENV`를 읽는 코드가 main에 들어가기 전까지 제목 라벨은 `[local]`). 탈퇴 알림 웹훅은 전환 때 넣는다 — 복사본 DB에도 같은 탈퇴 예약이 있어 지금 넣으면 Render 운영과 알림이 두 번 간다.
   탈퇴 처리 스케줄러는 끌 수 없어 켜져 있지만 복사본 DB에서만 돈다.
 
 ## 전환 전에 남은 것(#118)

@@ -3,6 +3,7 @@ Description=deepme production DB backup (pg_dump, age-encrypted)
 Wants=network-online.target
 After=network-online.target postgresql.service
 Requires=postgresql.service
+OnFailure=deepme-alert@%n.service
 
 [Service]
 Type=oneshot
