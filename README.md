@@ -15,7 +15,7 @@
 | 항목 | 사항 |
 |------|------|
 | **Backend** | Python FastAPI + SQLModel + PostgreSQL + Alembic(로컬·CI·테스트 서버는 Python 3.11·Postgres 16, 운영 버전은 미확인) |
-| **LLM** | OpenAI (gpt-4o-mini 기본) / Anthropic Claude (전환 가능) |
+| **LLM** | OpenAI / Anthropic Claude (`LLM_PROVIDER`로 전환). 모델은 `LLM_MODEL`, 없으면 코드 기본값 `gpt-6-luna`(`app/core/llm_settings.py`). OpenAI 응답 실패 시 예비 모델 `LLM_BACKUP_MODELS`(없으면 `DEFAULT_LLM_BACKUP_MODELS` = `gpt-6-luna,gpt-5.4-mini-2026-03-17`, OpenAI 프로바이더만) |
 | **Auth** | Google OAuth 2.0 + JWT (Access/Refresh Token 이중 구조) |
 | **Frontend** | React 19 + TypeScript + Vite + React Router v7 |
 | **Deploy** | Render (Web Service + PostgreSQL) |
