@@ -15,10 +15,10 @@
 | 항목 | 사항 |
 |------|------|
 | **Backend** | Python FastAPI + SQLModel + PostgreSQL + Alembic(로컬·CI·테스트 서버는 Python 3.11·Postgres 16, 운영 Render는 Python 3.13·Postgres 17) |
-| **LLM** | OpenAI / Anthropic Claude (`LLM_PROVIDER`로 전환). 모델은 `LLM_MODEL`, 없으면 코드 기본값 `gpt-6-luna`(`app/core/llm_settings.py`). 응답 실패 시 예비 모델 `LLM_BACKUP_MODELS`(기본 `gpt-4o-mini,gpt-4o`) |
+| **LLM** | OpenAI / Anthropic Claude (`LLM_PROVIDER`로 전환). 모델은 `LLM_MODEL`, 없으면 코드 기본값 `gpt-6-luna`(`app/core/llm_settings.py`). OpenAI 응답 실패 시 예비 모델 `LLM_BACKUP_MODELS`(기본 `gpt-4o-mini,gpt-4o`, OpenAI 프로바이더만) |
 | **Auth** | Google OAuth 2.0 + JWT (Access/Refresh Token 이중 구조) |
 | **Frontend** | Flutter 앱·웹(별도 레포, [docs/handover/FRONTEND.md](docs/handover/FRONTEND.md)) |
-| **Deploy** | 운영: Render(Web Service + PostgreSQL, `main` push 웹훅). 테스트: Oracle Cloud VM(`develop` push, GitHub Actions) |
+| **Deploy** | 운영: Render(Web Service + PostgreSQL, `main` push 웹훅). 테스트: Oracle Cloud VM(`develop` push, GitHub Actions). Render 테스트 서비스도 `develop` push 웹훅으로 함께 배포됨 |
 
 ## 서비스 구조
 
@@ -182,6 +182,7 @@ pytest --cov=app --cov-report=term-missing
 |------|------|-----------|
 | 운영 | Render(`deep-me-v1.onrender.com`) | `main` push → GitHub 웹훅(`/webhook/github`) → Render Deploy Hook |
 | 테스트 | Oracle Cloud VM(`api-test.deepme.site`) | `develop` push → `deploy-test.yml`(CI 통과 뒤 SSH 배포), [deploy/oracle-test/README.md](deploy/oracle-test/README.md) |
+| 테스트(이전) | Render 테스트 서비스(`deep-me-v2-test`) | `develop` push → 같은 GitHub 웹훅(CI와 무관). 서비스를 끄기 전까지 함께 배포됨 |
 
 운영 Render 서비스 설정:
 
@@ -209,7 +210,7 @@ pytest --cov=app --cov-report=term-missing
 
 ## 중요 사항
 
-1. **대화 종료**: 모델 응답의 `[[CONFIRM_CLOSE]]` 마커가 종료 확인 플로우를 시작합니다. 흐름 규칙이 종료 단계(`ENDING_STEPS`)에 이르면 마커가 없어도 서버가 세션을 닫습니다(`force_close`, `app/backend/services/convo_flow.py`).
+1. **대화 종료**: 모델 응답 끝에 `[[CONFIRM_CLOSE]]` 마커가 오면 서버가 답을 보낸 뒤 세션을 닫고(`close_ok`) 분석 카드를 만듭니다. 이른 턴(`MIN_CLOSE_ORDER` 미만)에서 마무리 지시가 없으면 마커를 무시합니다. 흐름 규칙이 종료 단계(`ENDING_STEPS`)에 이르면 마커가 없어도 닫습니다(`force_close`, `app/backend/services/convo_flow.py`).
 2. **JWT_SECRET_KEY 필수**: 운영 환경에서는 반드시 강력한 랜덤 키로 설정하세요.
 3. **LLM 프로바이더**: `LLM_PROVIDER=anthropic` 으로 OpenAI/Claude 전환 가능.
 4. **리프레시 토큰 재사용**: 탈취된 토큰 재사용 시 해당 유저의 모든 세션이 무효화됩니다.
