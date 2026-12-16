@@ -27,7 +27,7 @@ LLM_MODEL=gpt-6-luna             # 미설정 시 코드 기본값 DEFAULT_LLM_MO
 LLM_TEMPERATURE=0.7
 LLM_MAX_TOKENS=800
 LLM_TIMEOUT_SEC=60
-LLM_BACKUP_MODELS=gpt-4o-mini,gpt-4o
+LLM_BACKUP_MODELS=gpt-6-luna,gpt-5.4-mini-2026-03-17   # 미설정 시 코드 기본값 DEFAULT_LLM_BACKUP_MODELS. 메인 모델을 첫째로 둔다(메인이 gpt-5.4-mini면 gpt-5.4-mini-2026-03-17,gpt-6-luna). env에 gpt-4o 계열이 남아 있으면 교체해야 한다(2027-01-14 종료, #159)
 
 OPENAI_API_KEY=sk-...
 OPENAI_BASE_URL=                 # 커스텀 엔드포인트 (선택)
@@ -230,7 +230,7 @@ LLM_MODEL=claude-3-5-sonnet-20241022   # Anthropic 모델명
 
 ```env
 LLM_PROVIDER=openai
-LLM_MODEL=gpt-4o                       # gpt-4o-mini → gpt-4o
+LLM_MODEL=gpt-5.4-mini-2026-03-17     # 예: gpt-6-luna → gpt-5.4-mini
 ```
 
 재배포 없이 환경변수만 변경하면 즉시 적용됩니다.

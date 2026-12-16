@@ -15,7 +15,7 @@
 | 항목 | 사항 |
 |------|------|
 | **Backend** | Python FastAPI + SQLModel + PostgreSQL + Alembic(Python 3.13 — 로컬·CI·테스트 서버·운영 공통. Postgres는 로컬·CI·테스트 16, 운영 17) |
-| **LLM** | OpenAI / Anthropic Claude (`LLM_PROVIDER`로 전환). 모델은 `LLM_MODEL`, 없으면 코드 기본값 `gpt-6-luna`(`app/core/llm_settings.py`). OpenAI 응답 실패 시 예비 모델 `LLM_BACKUP_MODELS`(기본 `gpt-4o-mini,gpt-4o`, OpenAI 프로바이더만) |
+| **LLM** | OpenAI / Anthropic Claude (`LLM_PROVIDER`로 전환). 모델은 `LLM_MODEL`, 없으면 코드 기본값 `gpt-6-luna`(`app/core/llm_settings.py`). OpenAI 응답 실패 시 예비 모델 `LLM_BACKUP_MODELS`(없으면 `DEFAULT_LLM_BACKUP_MODELS` = `gpt-6-luna,gpt-5.4-mini-2026-03-17`, OpenAI 프로바이더만) |
 | **Auth** | Google OAuth 2.0 + JWT (Access/Refresh Token 이중 구조) |
 | **Frontend** | Flutter 앱·웹(별도 레포, [docs/handover/FRONTEND.md](docs/handover/FRONTEND.md)) |
 | **Deploy** | 운영: Render(Web Service + PostgreSQL, `main` push 웹훅). 테스트: Oracle Cloud VM(`develop` push, GitHub Actions). Render 테스트 서비스도 `develop` push 웹훅으로 함께 배포됨 |

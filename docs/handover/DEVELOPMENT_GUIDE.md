@@ -237,7 +237,7 @@ LLM_MODEL=claude-3-5-sonnet-20241022
 
 # 또는 OpenAI 유지, 모델만 변경
 LLM_PROVIDER=openai
-LLM_MODEL=gpt-4o
+LLM_MODEL=gpt-5.4-mini-2026-03-17
 ```
 
 LLM 정상 동작 확인:

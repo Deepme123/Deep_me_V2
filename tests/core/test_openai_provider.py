@@ -434,3 +434,114 @@ def test_generate_json_failure_keeps_api_error_as_cause_for_alerts():
 
     assert exc_info.value.__cause__ is not None
     assert _alert_summary(exc_info.value).endswith("← 원인: AuthenticationError: HTTP 401 invalid_api_key**")
+
+
+# 예비 모델 기본값(#159): gpt-4o 계열은 2027-01-14 종료라 기본값에 남으면 예비 경로가 전부 실패한다.
+def test_backup_models_default_when_env_unset(monkeypatch):
+    from app.core.llm_settings import DEFAULT_LLM_BACKUP_MODELS, DEFAULT_LLM_MODEL
+
+    monkeypatch.delenv("LLM_BACKUP_MODELS", raising=False)
+    provider = OpenAIProvider(settings=_build_settings(DEFAULT_LLM_MODEL), client=object())
+
+    assert provider._backup_models == DEFAULT_LLM_BACKUP_MODELS
+    assert provider._backup_models[0] == DEFAULT_LLM_MODEL
+    assert not [m for m in provider._backup_models if m.startswith("gpt-4o")]
+
+
+def test_backup_models_env_overrides_default(monkeypatch):
+    monkeypatch.setenv("LLM_BACKUP_MODELS", " gpt-5.4-mini-2026-03-17 , gpt-6-luna ,")
+    provider = OpenAIProvider(settings=_build_settings("gpt-5.4-mini-2026-03-17"), client=object())
+
+    assert provider._backup_models == ("gpt-5.4-mini-2026-03-17", "gpt-6-luna")
+
+
+# 운영처럼 메인이 추론 모델이면 Chat 경로에서 메인은 빠지므로, 같은 모델을 예비 목록 첫째로 두어야 Chat으로 다시 시도된다.
+def test_chat_fallback_retries_reasoning_primary_only_via_backup_list(monkeypatch):
+    monkeypatch.delenv("LLM_BACKUP_MODELS", raising=False)
+    provider = OpenAIProvider(settings=_build_settings("gpt-6-luna"), client=object())
+
+    assert provider._chat_fallback_models("gpt-6-luna") == ("gpt-6-luna", "gpt-5.4-mini-2026-03-17")
+
+
+class _SequencedChat:
+    def __init__(self, results):
+        self.results = list(results)
+        self.calls = []
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.results.pop(0)
+
+
+# 예비 경로에 추론 모델이 들어오면서(#159): Chat 호출에도 추론 강도를 싣고, 빈 스트림은 다음 예비 모델로 넘긴다.
+def test_chat_stream_sends_reasoning_effort_and_skips_empty_backup():
+    from app.core.llm import LLMRequestOptions
+
+    chat = _SequencedChat([iter([_make_chunk("")]), iter([_make_chunk("안녕"), _make_chunk("하세요")])])
+    client = SimpleNamespace(
+        responses=FakeResponsesAPI(stream_error=RuntimeError("responses unavailable")),
+        chat=SimpleNamespace(completions=chat),
+    )
+    provider = OpenAIProvider(
+        settings=_build_settings("gpt-6-luna"),
+        client=client,
+        backup_models=("gpt-6-luna", "gpt-5.4-mini-2026-03-17"),
+    )
+
+    text = "".join(
+        provider.stream_text(
+            messages=[LLMMessage(role="user", content="Ping")],
+            options=LLMRequestOptions(reasoning_effort="low"),
+        )
+    )
+
+    assert text == "안녕하세요"
+    assert [c["model"] for c in chat.calls] == ["gpt-6-luna", "gpt-5.4-mini-2026-03-17"]
+    assert all(c.get("reasoning_effort") == "low" and "temperature" not in c for c in chat.calls)
+
+
+def test_chat_omits_reasoning_effort_for_non_reasoning_model():
+    from app.core.llm import LLMRequestOptions
+
+    chat = _SequencedChat([iter([_make_chunk("ok")])])
+    client = SimpleNamespace(responses=FakeResponsesAPI(), chat=SimpleNamespace(completions=chat))
+    provider = OpenAIProvider(settings=_build_settings("gpt-4.1-mini"), client=client, backup_models=("gpt-4.1-mini",))
+
+    assert "".join(provider.stream_text(messages=[LLMMessage(role="user", content="Ping")], options=LLMRequestOptions(reasoning_effort="low"))) == "ok"
+    assert "reasoning_effort" not in chat.calls[0] and "temperature" in chat.calls[0]
+
+
+class _RejectReasoningEffortChat:
+    """reasoning_effort가 들어오면 BadRequestError를 내고, 빼면 성공하는 chat API."""
+
+    def __init__(self):
+        self.calls = []
+
+    def create(self, **kwargs):
+        import httpx
+        from app.core.llm.openai_provider import BadRequestError
+
+        self.calls.append(dict(kwargs))
+        if "reasoning_effort" in kwargs:
+            request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+            raise BadRequestError(
+                "Unrecognized request argument supplied: reasoning_effort",
+                response=httpx.Response(400, request=request),
+                body=None,
+            )
+        return [_make_chunk("ok")]
+
+
+def test_chat_retries_without_reasoning_effort_when_rejected():
+    from app.core.llm import LLMRequestOptions
+
+    chat = _RejectReasoningEffortChat()
+    client = SimpleNamespace(
+        responses=FakeResponsesAPI(stream_error=RuntimeError("responses unavailable")),
+        chat=SimpleNamespace(completions=chat),
+    )
+    provider = OpenAIProvider(settings=_build_settings("gpt-6-luna"), client=client, backup_models=("gpt-6-luna",))
+
+    out = "".join(provider.stream_text(messages=[LLMMessage(role="user", content="hi")], options=LLMRequestOptions(reasoning_effort="low")))
+    assert out == "ok"
+    assert "reasoning_effort" in chat.calls[0] and "reasoning_effort" not in chat.calls[1]
