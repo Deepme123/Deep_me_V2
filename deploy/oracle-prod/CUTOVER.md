@@ -64,7 +64,8 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
 ### 운영 VM
 - [ ] 무중단 배포(블루그린)를 할지. 안 하면 배포 때마다 재시작 수 초 동안 끊긴다
 - [ ] **최종 복원 리허설**: 2번 1단계(배포 동결), 5단계(복원)와 그 확인, 7단계(기동), 11단계(동결 해제)를 지금 복사본으로 한 번 돌려 걸리는 시간과 권한을 확인한다(4단계 Render 쓰기 중단은 하지 않는다).
-  이때 5단계의 실제 명령(Render 접속 정보를 root로 읽어 `pg_dump`하는 부분 포함)을 확정해 이 문서에 넣는다
+  이때 5단계의 실제 명령(Render 접속 정보를 root로 읽어 `pg_dump`하는 부분 포함)을 확정해 이 문서에 넣는다.
+  리허설 7단계(기동) 전에 Oracle `prod.env`에서 `DISCORD_DELETION_WEBHOOK_URL`을 뺀다 — 복원하면 Render의 탈퇴 예약이 들어와, Render가 운영인 동안 같은 탈퇴 완료 알림이 두 번 간다. 2번 6단계에서 다시 넣는다
 - [ ] 웹 프리뷰를 테스트 서버로 되돌리기(`fastlane web_preview`) — 단, 2번 8단계 스모크 테스트에 Oracle 운영을 부르는 웹 빌드가 필요하므로 그 뒤에 한다
 - [ ] `prod.env`의 `CORS_ALLOW_ORIGINS`에서 `https://web-test.deepme.site`를 뺄지(스모크 테스트 뒤)
 - [ ] 복호화 키 사본이 관리자 PC 밖에도 있는지(README "백업")
@@ -97,7 +98,8 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
      그 목록 전체의 `count(*)`가 같다. 손으로 적은 목록으로 대신하지 않는다
    - `alembic current`가 코드 head와 같다(다르면 소유자 계정으로 `alembic upgrade head`)
    - 앱 계정(`deepme_app`)으로 쓰기가 되고(시퀀스 포함), 조회 계정(`deepme_readonly`)은 읽기만 되고 쓰기는 거부된다. 쓰기 시험은 `BEGIN … ROLLBACK` 안에서 해 시험 행을 남기지 않는다
-6. [ ] 탈퇴 알림 웹훅(`DISCORD_DELETION_WEBHOOK_URL`)을 Oracle `prod.env`에 넣는다 — 서비스를 켜기 **전에**(켜자마자 5분 주기 탈퇴 처리가 돈다)
+6. [ ] 탈퇴 알림 웹훅(`DISCORD_DELETION_WEBHOOK_URL`)이 Oracle `prod.env`에 있게 한다(2026-12-17에 넣었고, 리허설·되돌리기에서 뺐으면 다시 넣는다) — 서비스를 켜기 **전에**(켜면 5분 주기 탈퇴 처리가 돈다).
+   복원한 DB에는 Render의 탈퇴 예약이 들어오므로, 이때부터 Render와 알림이 두 번 가지 않게 10단계를 미루지 않는다
 7. [ ] `sudo systemctl start deepme-prod` → `https://api.deepme.site/health/db` 200
 8. [ ] **스모크 테스트**: 스토어 앱·정식 웹은 아직 Render를 부르므로 Oracle 운영을 부르는 클라이언트로 한다(웹 프리뷰를 `API_BASE_URL=api.deepme.site`로 빌드한 것, 또는 `prodHost`를 바꾼 앱의 내부 테스트 빌드).
    로그인 → 감정대화 → 종료 → 분석카드 → 욕구 선택 → 만족도, 기록 목록. 서버 로그로 같은 흐름 확인.
