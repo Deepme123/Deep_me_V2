@@ -44,8 +44,9 @@ NEED_CARD_MODEL=                 # 욕구분석 모델의 옛 이름. LLM_MODEL�
 기본값을 바꿀 때는 `DEFAULT_LLM_MODEL` 한 곳만 고칩니다.
 서버가 시작할 때 기능별 실제 모델을 한 줄로 남기므로(`LLM models | provider=… chat=… card=… desire=… task=… judge=…`),
 `LLM_MODEL`을 빠뜨렸는지 로그로 확인할 수 있습니다.
-감정대화가 끝난 뒤 카드 생성 시간도 남깁니다(#146): `analysis card timing | ms=… ok=…`, `need card timing | score_ms=… reflection_ms=… save_ms=… fallback=…`(욕구 점수 LLM·한마디 LLM·저장),
-`need card total timing | ms=…`(`need card timing`은 REST 욕구 분석에서도 남음). 앱 로그인(`/auth/google/access`)은 토큰의 발급 클라이언트를
+감정대화가 끝난 뒤 카드 생성 시간도 남깁니다(#146): `analysis card timing | ms=… ok=…`, `need card timing | score_ms=… card_wait_ms=… reflection_ms=… save_ms=… fallback=…`(욕구 점수 LLM·분석카드 대기·한마디 LLM·저장),
+`need card total timing | ms=…`(분석카드가 끝난 뒤 욕구 카드까지 더 걸린 시간 — 앱이 욕구 화면에서 기다리는 구간. `need card timing`은 REST 욕구 분석에서도 남음).
+감정대화 종료 뒤 욕구 점수는 대화만 보고 매기므로 분석카드와 동시에 계산하고, 분석카드를 읽는 한마디만 분석카드가 끝난 뒤 만듭니다. 앱 로그인(`/auth/google/access`)은 토큰의 발급 클라이언트를
 `Google access token audience | aud=… azp=… email_verified=…`로 남깁니다(조회는 최대 2초, 실패해도 로그인 계속). 모두 대화 내용·이메일·토큰은 싣지 않습니다.
 감정대화 한 턴마다 `WS turn timing | user_count=… outcome=… reply_ms=… total_ms=… prep_ms=… judge_ms=… noa_ms=… rewrite_ms=… commit_ms=… rewritten=…`을 남깁니다(#150).
 `reply_ms`는 말을 받은 순간부터 `message_end`(앱에 답이 보이는 시점)까지, `total_ms`는 저장 뒤 `message`까지(종료 처리 제외)입니다. 거치지 않은 단계는 -1, `outcome`은 ok·closed 또는 실패 사유(db_failed, stream_failed, stream_timeout, commit_failed 등), 끊겨 끝나지 못한 턴은 incomplete입니다. 오프닝 인사는 남기지 않습니다.

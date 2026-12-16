@@ -222,7 +222,7 @@ def ws_harness(monkeypatch):
     # 실제 DB를 조회해(테이블 없음) 오류가 나고, 느린 환경에서는 연결을 닫을 때 서버 작업이 취소돼 테스트가 깨진다.
     from app.backend.services import ws_post_actions
 
-    async def fake_generate_need_card_async(_session_id):
+    async def fake_generate_need_card_async(_session_id, **_kwargs):
         return None
 
     monkeypatch.setattr(ws_post_actions, "generate_need_card_async", fake_generate_need_card_async)

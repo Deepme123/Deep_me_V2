@@ -58,18 +58,34 @@ def _load_need_card_conversation_text(session_id: UUID) -> str:
     return "\n".join(lines)
 
 
-async def generate_need_card_async(session_id: UUID) -> None:
-    from app.desire.services.need_analyzer import analyze_needs_sync
+# 종료 후처리가 끝까지 기다리지 못해도(타임아웃·연결 끊김) 욕구 카드는 저장되게 강한 참조로 붙잡아 둔다.
+_need_card_tasks: set[asyncio.Task] = set()
+
+
+async def generate_need_card_async(session_id: UUID, *, card_settled: asyncio.Event | None = None) -> None:
+    """욕구 점수(대화만 봄) → [card_settled] 대기 → 한마디(분석카드를 읽음)·저장.
+
+    점수와 한마디·저장은 각각 짧은 스레드 호출이다. 분석카드는 이벤트 루프에서 기다리므로
+    스레드도 DB 연결도 잡고 있지 않다(#146).
+    """
+    from app.desire.services.need_analyzer import finish_need_card, score_needs_for_session
 
     conversation_text = await asyncio.to_thread(_load_need_card_conversation_text, session_id)
     if not conversation_text.strip():
         return
 
-    def _work() -> None:
-        with session_scope() as db:
-            analyze_needs_sync(conversation_text, session_id, db)
+    scored = await asyncio.to_thread(score_needs_for_session, conversation_text, session_id, session_scope)
 
-    await asyncio.to_thread(_work)
+    wait_started = time.monotonic()
+    if card_settled is not None:
+        await card_settled.wait()
+    card_wait_ms = _elapsed_ms(wait_started)
+
+    def _finish() -> None:
+        with session_scope() as db:
+            finish_need_card(db, session_id, scored, card_wait_ms=card_wait_ms)
+
+    await asyncio.to_thread(_finish)
 
 
 async def generate_analysis_card_async(session_id: UUID) -> dict:
@@ -140,19 +156,48 @@ async def finalize_close(
     await send_immediate(EmotionCloseResponse(type="close_ok").model_dump())
 
     if trigger_analysis_card and session_id is not None:
+        # 욕구 점수는 대화만 보고 매기므로 분석카드와 동시에 시작한다. 한마디는 분석카드를 읽으므로
+        # 분석카드가 끝났다는 신호를 기다린다 — 성공·실패·취소 모두 finally에서 보낸다(#146).
+        card_settled = asyncio.Event()
+        need_task = asyncio.create_task(generate_need_card_async(session_id, card_settled=card_settled))
+        _need_card_tasks.add(need_task)
+        need_task.add_done_callback(_need_card_tasks.discard)
+
+        # 실패는 여기서 한 번만 남긴다 — 연결이 끊겨 아무도 기다리지 않는 작업도 흔적이 남는다.
+        def _log_need_failure(task: asyncio.Task) -> None:
+            if task.cancelled() or task.exception() is None:
+                return
+            exc = task.exception()
+            logger.error(
+                "need card generation failed after close | session_id=%s | %s",
+                session_id,
+                safe_str(exc),
+                exc_info=exc,
+            )
+
+        need_task.add_done_callback(_log_need_failure)
+
         # 종료 후 카드 생성 시간 계측(#146). 대화 내용은 남기지 않는다.
         card_started = time.monotonic()
+        card_error: Exception | None = None
         try:
             card = await asyncio.wait_for(
                 generate_analysis_card(session_id),
                 timeout=analysis_card_timeout,
             )
         except Exception as exc:
+            card_error = exc
+        finally:
+            # 카드는 저장된 뒤 돌아온다. 전송을 기다리지 않고 바로 한마디 생성을 풀어 준다.
+            card_settled.set()
+
+        if card_error is not None:
             logger.info("analysis card timing | session_id=%s ms=%d ok=false", session_id, _elapsed_ms(card_started))
-            logger.exception(
+            logger.error(
                 "analysis card generation failed after close | session_id=%s | %s",
                 session_id,
-                safe_str(exc),
+                safe_str(card_error),
+                exc_info=card_error,
             )
             await send_immediate(
                 {
@@ -171,20 +216,18 @@ async def finalize_close(
                 }
             )
 
+        # 분석카드 뒤 추가로 기다린 시간 — 앱이 욕구 화면에서 기다리는 구간이다. shield: 시간이 넘어도
+        # 작업은 취소하지 않는다(점수와 저장 사이에서 취소되면 계산한 결과가 유실된다).
         need_started = time.monotonic()
         try:
-            await asyncio.wait_for(
-                generate_need_card_async(session_id),
-                timeout=analysis_card_timeout,
-            )
+            await asyncio.wait_for(asyncio.shield(need_task), timeout=analysis_card_timeout)
             logger.info("need card total timing | session_id=%s ms=%d ok=true", session_id, _elapsed_ms(need_started))
-        except Exception as exc:
+        except TimeoutError:
             logger.info("need card total timing | session_id=%s ms=%d ok=false", session_id, _elapsed_ms(need_started))
-            logger.exception(
-                "need card generation failed after close | session_id=%s | %s",
-                session_id,
-                safe_str(exc),
-            )
+            logger.warning("need card still running after close timeout | session_id=%s", session_id)
+        except Exception:
+            # 원인은 _log_need_failure가 남긴다.
+            logger.info("need card total timing | session_id=%s ms=%d ok=false", session_id, _elapsed_ms(need_started))
     return True
 
 

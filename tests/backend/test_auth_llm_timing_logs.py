@@ -157,7 +157,7 @@ def test_need_card_timing_is_logged_without_conversation(monkeypatch, caplog):
         need_analyzer.analyze_needs_sync(f"USER: {SECRET_TEXT}", uuid4(), MagicMock())
 
     line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("need card timing"))
-    for key in ("score_ms=", "reflection_ms=", "save_ms=", "fallback=false", "reflections=1"):
+    for key in ("score_ms=", "card_wait_ms=", "reflection_ms=", "save_ms=", "fallback=false", "reflections=1"):
         assert key in line, line
     assert SECRET_TEXT not in caplog.text
 
