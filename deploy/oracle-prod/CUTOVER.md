@@ -1,0 +1,137 @@
+# 운영 전환 런북: Render → Oracle (#118)
+
+운영 서버를 Render(`deep-me-v1.onrender.com`)에서 Oracle VM(`api.deepme.site`)으로 옮기는 절차를 한곳에 모은다.
+항목마다 **확인 방법**을 붙였다. 체크는 #118 이슈에서 하고, 이 문서는 순서와 방법만 둔다.
+
+출처: #118·#144·#130·#159 이슈, `deploy/oracle-prod/README.md`, `docs/handover/CI_CD.md`, 서버·앱 코드의 Render 의존(2026-12-17 grep),
+Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, VM의 DB 권한 조회. 새로 알게 된 항목은 여기에 더한다.
+
+## 지금 상태 (2026-12-17)
+
+| 항목 | 상태 |
+|---|---|
+| Oracle 운영 VM | `api.deepme.site`, `main` push마다 CI 통과 뒤 자동 배포(`deploy-prod.yml`), 알림은 운영 채널 `[운영·Oracle]` |
+| DB | 2026-12-15 운영 백업 복사본(Postgres 17). 실제 운영 데이터는 아직 Render DB |
+| 백업 | 매일 05:30 KST: Oracle DB와 Render DB(`render/`)를 따로 받아 VM 14일·버킷 30일 |
+| 감시·로그 | 외부 생존 감시(Cloudflare Worker, #162), 백업 실패 알림, 앱 로그 OCI Logging(#119) |
+| 앱·웹 | 스토어 앱·정식 웹은 Render를 부른다. 웹 프리뷰(`web-test.deepme.site`)는 2026-12-16부터 임시로 Oracle 운영을 부르는 빌드일 수 있다 |
+| 앱의 알림·공지 수단 | 앱 안 공지·점검 안내·강제 업데이트 장치가 없다(`lib`에 공지·최소 버전 코드 없음) |
+
+## 0. 먼저 정할 것
+
+- [ ] **구버전 앱 처리(가장 중요).** 스토어 앱은 Render 주소가 박혀 있다(`ApiConfig.prodHost`). 전환 뒤에도 업데이트하지 않은 사용자는 Render를 부른다.
+  Render가 자기 DB로 계속 쓰기를 받으면 **두 DB가 갈라진다**(같은 사용자의 대화가 양쪽에 나뉨). 아래 중 하나를 고른다.
+  - 강제 업데이트: 앱에 최소 버전 검사를 먼저 만들어 배포해 둬야 효과가 있다(지금은 없음)
+  - Render를 Oracle로 전달: Render 서비스를 Oracle로 넘기는 프록시로 바꾼다(WebSocket 포함 검증 필요). 외부 감시는 Oracle만 보므로 전달 경로 감시를 따로 둔다
+  - Render를 쓰기 불가로: 전환 시각에 Render를 내리거나 점검 응답만 준다. 구버전 앱은 일반 오류만 보이므로 안내 채널(아래)이 필요하다
+- [ ] **사용자 안내 채널.** 점검 공지·업데이트 안내·방침 개정 "서비스 내 고지"를 어디로 할지(앱에 공지 수단이 없다: 스토어 설명, SNS, 웹 첫 화면 등)
+- [ ] 전환 일시와 점검 시간(쓰기 중단 구간). 방침 고지(시행 최소 7일 전, #118)와 Play 심사 시간을 거꾸로 세어 일정을 잡는다
+- [ ] Render 종료 기준: 구버전 사용자가 "빠졌다"고 볼 지표(Render 요청 로그 수, GA4 `app_version` 분포 등)와 기준값
+- [ ] 웹 쿠키 세션(#144)을 같은 날 켤지, 전환 뒤 따로 켤지(켜려면 운영 `AUTH_SET_COOKIE_ON_POST=true`, 정식 웹 `WEB_COOKIE_AUTH=true`)
+- [ ] Discord 지표 명령(`/discord/interactions`)을 운영 서버로 옮길지. 지금은 Oracle 테스트 서버에만 켜져 있다(`DISCORD_APP_PUBLIC_KEY`).
+  Discord 앱의 Interactions Endpoint URL은 하나뿐이라 옮기면 테스트 서버 명령은 끊긴다
+- [ ] 서버 웹 OAuth 흐름(`/auth/login/google`·`/auth/callback`, `GOOGLE_REDIRECT_URI`)을 쓰는 곳이 있는지. 운영 `prod.env`에는 Render 백업 값이 그대로 들어 있다
+- [ ] 개인정보 처리 위치: 실제 사용자 데이터는 2026-12-15부터 Oracle 도쿄(운영 VM 복사본·일일 백업·버킷 `render/` 백업)에도 있다. 방침 기재 시점 판단(법적 판단은 미확인)
+
+## 1. 전환 전 준비
+
+### 법·고지
+- [ ] 개인정보처리방침 개정·고지: 제5조 위탁·국외 이전(Render 미국 → Oracle 일본, 병행 기간엔 둘 다), 제8조 "개인정보가 저장된 시스템". 시행 최소 7일 전 고지
+
+### 앱 (Deepme123/DeepMe-frontend)
+- [ ] `lib/core/config/api_config.dart`의 `prodHost`를 `api.deepme.site`로. **이 값은 주소만이 아니다** — GA4 수집 여부(`analytics_collection.dart`의 `serverHost == ApiConfig.prodHost`)와
+  웹 Sentry 환경(`web_error_reporting.dart`, production/preview)도 이 값으로 정한다. 바꾸지 않고 `API_BASE_URL`만 넘기면 운영 GA4가 꺼지고 Sentry가 preview로 분류된다
+- [ ] fastlane `PROD_SERVER_HOST`(`android/fastlane/Fastfile`, 정식 웹·Play 배포 알림의 서버 칸)
+- [ ] 문서의 Render 주소: 앱 `CLAUDE.md`(5곳)·`README.md`(1곳)·`docs/server-issues.md`(3곳)
+- [ ] 콜드 스타트 대비 코드(`ServerWarmup`, 로그인 화면 안내)는 Oracle에서 필요 없지만 그대로 둬도 동작한다. 정리는 전환 뒤 별도로
+- [ ] **Play 릴리스가 전환 전에 공개되지 않게.** `fastlane playstore`는 `release_status: "completed"`라 심사가 끝나면 바로 공개된다(Fastfile).
+  전환 전에 공개되면 새 앱이 Oracle 복사본 DB에 쓰기 시작한다. Play Console **관리형 게시(Managed publishing)**를 켠 뒤 올린다.
+  `draft:true`는 심사 제출을 미룰 뿐이라, 관리형 게시가 꺼져 있으면 제출한 뒤 승인 즉시 공개된다(draft로 올려도 제출 전에 관리형 게시를 켠다).
+  확인: Play Console 게시 개요에서 "검토 완료, 게시 대기" 상태. 관리형 게시를 켜 두면 이후 릴리스·등록정보 변경도 수동 게시가 필요하므로 전환 뒤 끌지 정한다
+- [ ] 정식 웹은 전환 당일 `fastlane web_release`(`prodHost` 바뀐 빌드)
+
+### 서버 코드·설정
+- [ ] **GitHub 웹훅(`/webhook/github`)은 전환 뒤 제거한다**(2026-12-17 결정). 지금 GitHub 레포 웹훅은 Render 운영을 가리키고, Render 운영의 유일한 배포 경로다
+  (`main` push → Render 배포 훅, `main` 대상 PR 머지 → 커밋 목록 알림, 둘 다 `DISCORD_WEBHOOK_URL_PROD`). 그래서 Render가 운영인 동안은 지우지 않는다.
+  - 전환 전: 시크릿(`GITHUB_WEBHOOK_SECRET`)이 없는 서버는 요청을 거부하게 한다(#168). Oracle 운영·테스트는 시크릿이 없어 서명 검사를 건너뛰었다(코드·env로 확인).
+    배포는 일어나지 않지만(Render 배포 훅 없음) 가짜 push마다 오류 채널에 알림이 갈 수 있었다. Render는 시크릿이 있어 그대로다
+  - 전환 뒤: 별도 이슈로 지운다(4번, 범위는 그 이슈에서 정함). **잃는 것**: `main` 대상 PR 머지 알림(PR 번호·제목·머지한 사람, 커밋별 sha·작성자·날짜 전체 목록 첨부, 문서만 바꾼 PR 포함).
+    남는 것: Oracle 운영 배포 알림의 "변경 내역"(#165) — 커밋 제목만, 900자 상한("외 N건"), 문서만 바꾼 머지는 배포가 없어 알림도 없다
+- [ ] 런타임 라벨: `DEPLOY_ENV=prod`라 오류 알림 제목이 Render와 같은 `[운영 서버]`다(`runtime_env.py`의 `ENV_PROD`). 병행 기간에 구분이 필요하면 라벨을 나눈다
+- [ ] Render 전용 env는 옮기지 않는다: `RENDER_*`, `GITHUB_WEBHOOK_SECRET`, `DISCORD_WEBHOOK_URL*`(웹훅 알림용), `EMOTION_NO_AUTH_WEB_TEST`, `ENV`
+- [ ] `render.yaml`과 `runtime_env.py`의 Render 서비스 ID·이름은 Render 종료 뒤 정리(4번)
+
+### 운영 VM
+- [ ] 무중단 배포(블루그린)를 할지. 안 하면 배포 때마다 재시작 수 초 동안 끊긴다
+- [ ] **최종 복원 리허설**: 2번 1단계(배포 동결), 5단계(복원)와 그 확인, 7단계(기동), 11단계(동결 해제)를 지금 복사본으로 한 번 돌려 걸리는 시간과 권한을 확인한다(4단계 Render 쓰기 중단은 하지 않는다).
+  이때 5단계의 실제 명령(Render 접속 정보를 root로 읽어 `pg_dump`하는 부분 포함)을 확정해 이 문서에 넣는다
+- [ ] 웹 프리뷰를 테스트 서버로 되돌리기(`fastlane web_preview`) — 단, 2번 8단계 스모크 테스트에 Oracle 운영을 부르는 웹 빌드가 필요하므로 그 뒤에 한다
+- [ ] `prod.env`의 `CORS_ALLOW_ORIGINS`에서 `https://web-test.deepme.site`를 뺄지(스모크 테스트 뒤)
+- [ ] 복호화 키 사본이 관리자 PC 밖에도 있는지(README "백업")
+- [ ] DNS: `api.deepme.site` TTL을 미리 낮춰 둘지(되돌리기에서 DNS를 옮길 경우. DNS 공급자·현재 TTL 미확인)
+
+## 2. 전환 당일
+
+예상 알림: 5~7단계(서비스 중지~기동) 동안 외부 감시가 "서버 응답 없음"(3분 연속 실패)과 "복구"를 보낸다.
+
+1. [ ] **배포 동결**: `main` 머지를 멈추고 `gh workflow disable deploy-prod.yml`(Oracle 자동 배포가 복원 중에 서비스를 켜고 마이그레이션을 돌리지 않게). Render의 웹훅 배포도 이 시간대엔 일어나지 않게 한다
+2. [ ] 점검 공지(0번에서 정한 채널)
+3. [ ] **env 재확인**(Render 대시보드 ↔ Oracle `prod.env`, 2026-12-15 이후 바뀐 값): `JWT_SECRET_KEY`·`JWT_REFRESH_SECRET`·`JWT_ALGORITHM`(다르면 전원 로그아웃, 모바일은 refresh 없음),
+   `ACCESS_TOKEN_EXPIRE_MINUTES`(빠지면 코드 기본 120분), `GOOGLE_CLIENT_ID`, LLM 키·모델, `ADMIN_API_SECRET`.
+   확인: Render가 발급한 실제 토큰으로 `GET https://api.deepme.site/me/bearer` → 200
+4. [ ] **Render 쓰기 중단**(0번에서 정한 방식). 확인: Render DB `pg_stat_activity`에 앱 연결 0, 주요 테이블 행 수·최신 시각이 몇 분 동안 그대로
+5. [ ] **최종 복원(덤프를 VM에서 바로 복원).** VM에는 복호화 키가 없고 버킷에서 내려받을 권한도 없으므로, 암호화 백업을 거치지 않고 Render DB에서 바로 받아 넣는다.
+   DB는 지우지 않는다 — 앱·조회 계정의 기본 권한(`ALTER DEFAULT PRIVILEGES FOR ROLE deepme_owner`)과 조회 계정 제한(60초·5분)은 DB 단위라 `DROP DATABASE`와 함께 사라진다.
+   ```bash
+   sudo systemctl stop deepme-prod
+   # Render DB(/etc/deepme/render-db.env·render-db.pgpass)에서 받아 로컬은 postgres(peer)로 접속해 소유자 역할로 넣는다.
+   # set -o pipefail; pg_dump -Fc (Render) | sudo -u postgres pg_restore --clean --if-exists --no-owner --no-privileges \
+   #   --single-transaction --exit-on-error --role=deepme_owner -d deepme
+   # --single-transaction·--exit-on-error: 중간에 실패하면 지운 것까지 되돌려 반쯤 빈 DB가 남지 않는다.
+   # --no-privileges: Render 쪽 역할의 GRANT를 가져오지 않는다. 권한은 소유자 역할로 만든 테이블에 기본 권한(앱·조회 계정)이 붙는다.
+   # OS 사용자 deepme와 같은 이름의 DB 역할은 없어 peer로 붙을 수 없으므로 postgres로 접속해 --role로 바꾼다
+   sudo /usr/local/sbin/deepme-backup render   # 같은 시점의 암호화 백업도 남긴다(버킷 render/)
+   ```
+   확인(전 테이블):
+   - 양쪽 DB의 테이블 목록이 같다(`SELECT relname FROM pg_stat_user_tables WHERE schemaname='public' ORDER BY 1` — 운영 DB는 마이그레이션 파일과 다른 테이블이 있을 수 있다),
+     그 목록 전체의 `count(*)`가 같다. 손으로 적은 목록으로 대신하지 않는다
+   - `alembic current`가 코드 head와 같다(다르면 소유자 계정으로 `alembic upgrade head`)
+   - 앱 계정(`deepme_app`)으로 쓰기가 되고(시퀀스 포함), 조회 계정(`deepme_readonly`)은 읽기만 되고 쓰기는 거부된다. 쓰기 시험은 `BEGIN … ROLLBACK` 안에서 해 시험 행을 남기지 않는다
+6. [ ] 탈퇴 알림 웹훅(`DISCORD_DELETION_WEBHOOK_URL`)을 Oracle `prod.env`에 넣는다 — 서비스를 켜기 **전에**(켜자마자 5분 주기 탈퇴 처리가 돈다)
+7. [ ] `sudo systemctl start deepme-prod` → `https://api.deepme.site/health/db` 200
+8. [ ] **스모크 테스트**: 스토어 앱·정식 웹은 아직 Render를 부르므로 Oracle 운영을 부르는 클라이언트로 한다(웹 프리뷰를 `API_BASE_URL=api.deepme.site`로 빌드한 것, 또는 `prodHost`를 바꾼 앱의 내부 테스트 빌드).
+   로그인 → 감정대화 → 종료 → 분석카드 → 욕구 선택 → 만족도, 기록 목록. 서버 로그로 같은 흐름 확인.
+   정식 웹 출처 CORS: `curl -i -X OPTIONS -H 'Origin: https://deepme.site' -H 'Access-Control-Request-Method: POST' https://api.deepme.site/auth/google/access` → `access-control-allow-origin: https://deepme.site`.
+   GA4·Sentry 분류는 여기서 확인할 수 없다(3절 직후 확인에서)
+9. [ ] 정식 웹 배포(`fastlane web_release`), Play 릴리스 게시(관리형 게시에서 게시)
+10. [ ] Render의 알림 끄기: Render env에서 `DISCORD_DELETION_WEBHOOK_URL`·`DISCORD_ERROR_WEBHOOK_URL` 제거(Render가 살아 있으면 자기 DB에서 같은 사용자를 삭제하고 알림을 또 보낸다)
+11. [ ] 배포 동결 해제: `gh workflow enable deploy-prod.yml`(동결 중 main에 push가 있었다면 자동으로 다시 돌지 않으므로 `workflow_dispatch`로 실행)
+12. [ ] 점검 종료 공지
+
+## 3. 직후 확인 (전환 뒤 24시간)
+
+- [ ] 외부 감시·오류 알림이 조용한지, OCI Logging에 운영 로그가 쌓이는지
+- [ ] 첫 자동 백업(05:30 KST) 성공
+- [ ] 탈퇴 예약이 있으면 알림이 Oracle에서만 오는지(5분 주기 스케줄러)
+- [ ] GA4에 운영 웹·앱 이벤트가 들어오는지(`scripts/ga4_report.rb`), Sentry 웹 오류가 production으로 분류되는지
+- [ ] 감정대화 WebSocket 재연결(백그라운드 복귀)이 되는지
+- [ ] Render로 들어오는 요청(구버전 앱)이 0번에서 정한 대로 처리되는지, 0번 종료 기준 지표 측정 시작
+
+## 4. 정리 (되돌리기 판단이 끝나고, 구버전 사용자가 빠진 뒤)
+
+- [ ] Render DB 백업 단계 끄기: VM의 `/etc/deepme/render-db.env`·`render-db.pgpass` 삭제(되돌리기 판단이 끝난 뒤. 그다음 백업부터 Oracle만)
+- [ ] 최종 덤프 보관: 버킷 수명주기(30일)와 VM 정리(14일)로 자동 삭제되므로, 오래 둘 것은 30일 안에 따로 옮긴다
+- [ ] Render 운영 서비스·DB 종료, Render 테스트 서비스 종료
+- [ ] 웹훅 제거: 별도 이슈로 진행한다. GitHub 레포 웹훅, 웹훅 라우터와 그것만 쓰는 코드·테스트·env·문서가 대상이고, 정확한 범위(남길 것 포함)는 그 이슈에서 정한다
+- [ ] `render.yaml` 삭제, `runtime_env.py`의 Render 서비스 ID·이름 정리, 문서의 Render 설명 정리(`README.md`, `docs/handover/*`, 이 레포·앱 레포 `CLAUDE.md`)
+- [ ] Render 운영 env의 `LLM_BACKUP_MODELS`(4o) 문제는 Render가 2027-01-14 전에 내려가면 해당 없음(#159)
+- [ ] 개인정보처리방침에서 Render 기재 삭제
+- [ ] 서버 저장소 비공개 전환 검토(#118 5절)
+
+## 5. 되돌리기 (전환 당일 문제가 생기면)
+
+- 정식 웹·앱 게시 전(2번 9단계 전): Render 쓰기를 다시 열고 공지. Oracle `prod.env`에서 `DISCORD_DELETION_WEBHOOK_URL`을 빼고 재시작한다(Oracle 복사본에서도 탈퇴 처리가 돌아 Render와 알림이 두 번 간다).
+  배포 동결 해제(`gh workflow enable deploy-prod.yml`). Oracle DB는 그대로 둬도 된다(다음 시도 때 다시 복원)
+- 게시 뒤: Oracle에 이미 새 데이터가 쌓였으므로 Render로 되돌리려면 그 데이터를 옮겨야 한다. 되돌리기 판단은 8단계 스모크 테스트에서 끝낸다.
+  새 앱·웹은 `api.deepme.site`를 부르므로 DNS를 다른 서버로 돌리는 선택지도 있다(TTL을 미리 낮춘 경우)
+- Oracle 앱 문제는 이전 커밋으로 되돌려 배포(`deploy/oracle-prod/README.md` "되돌리기")

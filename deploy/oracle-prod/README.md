@@ -91,9 +91,9 @@
 
 - 회수 방지 타이머(`deepme-keepalive.timer`, 테스트 서버와 같은 파일), journald 1GB·30일
 - iptables 80·443 허용(`netfilter-persistent save`)
-- env: `DEPLOY_ENV=prod`. 오류 알림(`DISCORD_ERROR_WEBHOOK_URL`)은 2026-12-16에 넣었다(이 VM에서 난 오류만 가므로 Render와 겹치지 않음. `DEPLOY_ENV`를 읽는 코드가 main에 들어가기 전까지 제목 라벨은 `[local]`). 탈퇴 알림 웹훅은 전환 때 넣는다 — 복사본 DB에도 같은 탈퇴 예약이 있어 지금 넣으면 Render 운영과 알림이 두 번 간다.
+- env: `DEPLOY_ENV=prod`. 오류 알림(`DISCORD_ERROR_WEBHOOK_URL`)은 2026-12-16에 넣었다(이 VM에서 난 오류만 가므로 Render와 겹치지 않음. 제목 라벨은 Render와 같은 `[운영 서버]`). 탈퇴 알림 웹훅은 전환 때 넣는다 — 복사본 DB에도 같은 탈퇴 예약이 있어 지금 넣으면 Render 운영과 알림이 두 번 간다.
   탈퇴 처리 스케줄러는 끌 수 없어 켜져 있지만 복사본 DB에서만 돈다.
 
-## 전환 전에 남은 것(#118)
+## 전환
 
-블루그린 배포, 외부 상태 감시, 개인정보처리방침 개정·고지, 최종 백업·복원, 앱 주소 변경 릴리스.
+전환 절차와 남은 일은 [CUTOVER.md](CUTOVER.md)(런북)에 모은다. 체크는 #118 이슈에서 한다.
