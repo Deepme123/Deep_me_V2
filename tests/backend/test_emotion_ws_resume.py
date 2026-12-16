@@ -393,7 +393,7 @@ def test_reconnect_during_previous_final_turn_waits_and_replays_real_close(ws_ap
     monkeypatch.setattr(
         importlib.import_module("app.backend.services.ws_post_actions"),
         "generate_need_card_async",
-        lambda _sid: _noop(),
+        lambda _sid, **_kwargs: _noop(),
     )
     url = f"/ws/emotion?session_id={session_id}"
     headers = {"authorization": "Bearer test-token"}

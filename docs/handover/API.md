@@ -319,12 +319,11 @@ Start Command나 `WEB_CONCURRENCY`로 워커를 늘리면 재연결이 다른 �
   "memo": "[진행 메모: ...]" }
 ```
 
-#### `cancel_close_ok`, `pong`, `error`, `limit`
+#### `cancel_close_ok`, `pong`, `error`
 
 ```json
 { "type": "pong" }
 { "type": "error", "message": "recv_failed" }
-{ "type": "limit", "message": "max turns reached" }
 ```
 
 `error` 메시지 중 `turn_dropped: true`가 포함된 경우는 해당 턴의 LLM 응답이

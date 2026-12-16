@@ -1,0 +1,24 @@
+{
+  "name": "deepme-health-cron",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "triggers": {
+    "crons": [
+      "* * * * *"
+    ]
+  },
+  "vars": {
+    "TARGETS": "[{\"label\":\"Oracle 운영\",\"url\":\"https://api.deepme.site/health/db\"}]"
+  },
+  "observability": {
+    "enabled": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "deepme-health-state",
+      "database_id": "7cd66b5e-224d-4728-8628-a1bbfd82fb19"
+    }
+  ]
+}
