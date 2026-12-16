@@ -194,6 +194,7 @@ pytest --cov=app --cov-report=term-missing
 - [docs/handover/DEPLOYMENT.md](docs/handover/DEPLOYMENT.md) — 배포 및 환경 설정
 - [docs/handover/DEVELOPMENT_GUIDE.md](docs/handover/DEVELOPMENT_GUIDE.md) — 로컬 개발 가이드
 - [docs/handover/FRONTEND.md](docs/handover/FRONTEND.md) — 프론트엔드 구조
+- [workers/health-cron/README.md](workers/health-cron/README.md) — 운영 서버 외부 감시(Cloudflare Worker)
 
 ## 중요 사항
 
