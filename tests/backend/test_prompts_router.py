@@ -126,6 +126,8 @@ def test_delete_resets_to_file_and_history_keeps_all(client):
 @pytest.mark.parametrize(
     "content, detail",
     [("   ", "content_empty"), ("가" * (20 * 1024), "content_too_large")],
+    # 긴 입력이 테스트 이름(-v 출력)에 그대로 들어가면 GitHub 로그 화면이 그 줄에서 잘린다(#163).
+    ids=["empty", "too_large"],
 )
 def test_put_rejects_invalid_content(client, content, detail):
     res = client.put("/prompts/system", json={"content": content})
