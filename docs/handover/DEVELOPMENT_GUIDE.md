@@ -6,7 +6,7 @@
 
 | 항목 | 버전 |
 |------|------|
-| Python | 3.11(CI·Oracle 테스트 서버와 같음. 레포 루트 `.python-version`은 Render가 운영 버전으로 읽으므로 두지 않음) |
+| Python | 3.13(운영·CI·Oracle 테스트 서버와 같음. 레포 루트 `.python-version`은 Render가 운영 버전으로 읽으므로 두지 않음) |
 | PostgreSQL | 16(`docker compose`의 개발 DB, CI·Oracle 테스트 서버와 같음) |
 | Docker | 개발 DB 실행용 |
 | Flutter SDK | 3.0+ (프론트엔드, `frontend/` 별도 레포 — FRONTEND.md 참조) |
@@ -25,10 +25,10 @@ cd Deep_me_V2
 ### 2.2 Python 가상환경
 
 ```bash
-uv venv --python 3.11            # 3.11이 없으면 uv가 받아서 쓴다
+uv venv --python 3.13            # 3.13이 없으면 uv가 받아서 쓴다
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 uv pip install -r requirements.txt
-# uv 없이: python3.11 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
+# uv 없이: python3.13 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
 ```
 
 ### 2.3 환경변수 설정

@@ -14,7 +14,7 @@
 
 | 항목 | 사항 |
 |------|------|
-| **Backend** | Python FastAPI + SQLModel + PostgreSQL + Alembic(로컬·CI·테스트 서버는 Python 3.11·Postgres 16, 운영 Render는 Python 3.13·Postgres 17) |
+| **Backend** | Python FastAPI + SQLModel + PostgreSQL + Alembic(Python 3.13 — 로컬·CI·테스트 서버·운영 공통. Postgres는 로컬·CI·테스트 16, 운영 17) |
 | **LLM** | OpenAI / Anthropic Claude (`LLM_PROVIDER`로 전환). 모델은 `LLM_MODEL`, 없으면 코드 기본값 `gpt-6-luna`(`app/core/llm_settings.py`). OpenAI 응답 실패 시 예비 모델 `LLM_BACKUP_MODELS`(기본 `gpt-4o-mini,gpt-4o`, OpenAI 프로바이더만) |
 | **Auth** | Google OAuth 2.0 + JWT (Access/Refresh Token 이중 구조) |
 | **Frontend** | Flutter 앱·웹(별도 레포, [docs/handover/FRONTEND.md](docs/handover/FRONTEND.md)) |
@@ -54,7 +54,7 @@ Deep_me_V2/
 
 ## 요구 사항
 
-- Python 3.11(CI·Oracle 테스트 서버와 같은 버전 — 더 새 버전 전용 문법을 로컬에서 놓치지 않게)
+- Python 3.13(운영·CI·Oracle 테스트 서버와 같은 버전)
   - 레포 루트에 `.python-version`을 두지 않는다. Render가 그 파일로 운영 Python 버전을 바꾼다(`.gitignore`로 막음)
 - uv(권장) 또는 pip
 - Docker(개발용 Postgres 16, `docker-compose.yml`)
@@ -67,12 +67,12 @@ Python 의존성은 `requirements.txt` 에 정리되어 있습니다.
 ### 1단계: 환경 준비
 
 ```bash
-# Python 3.11 가상환경 생성. 3.11이 없으면 uv가 받아서 쓴다
-uv venv --python 3.11
+# Python 3.13 가상환경 생성. 3.13이 없으면 uv가 받아서 쓴다
+uv venv --python 3.13
 source .venv/bin/activate  # Windows: .venv\Scripts\activate
 uv pip install -r requirements.txt
 
-# uv 없이: python3.11 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
+# uv 없이: python3.13 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
 ```
 
 ### 2단계: 환경변수 설정
