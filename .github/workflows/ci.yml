@@ -4,7 +4,7 @@ on:
   # develop에 머지되면 테스트 서버로 바로 배포되므로 develop 대상 PR에서도 돌린다.
   pull_request:
     branches: [main, develop]
-  # deploy-test.yml이 Oracle 배포 전에 같은 검사를 돌린다. 배포할 커밋을 ref로 받아 그 커밋을 검사한다.
+  # Oracle 배포(deploy-oracle.yml, 테스트·운영 공용)가 배포 전에 같은 검사를 돌린다. 배포할 커밋을 ref로 받아 그 커밋을 검사한다.
   workflow_call:
     inputs:
       ref:
@@ -24,7 +24,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.13"
 
       - name: Ruff
         run: |
@@ -48,7 +48,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.13"
           cache: "pip"
 
       - name: Install dependencies
@@ -78,7 +78,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.13"
           cache: "pip"
 
       - name: Install dependencies
@@ -120,7 +120,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.13"
           cache: "pip"
 
       - name: Install dependencies

@@ -87,7 +87,7 @@ app/backend/
 │   ├── ws_utils.py             # transcript 변환, 로그 마스킹, 안전 유틸리티
 │   ├── greeting_service.py     # 오프닝 인사 문구 선택 (power-of-two-choices)
 │   ├── close_policy.py         # [[CONFIRM_CLOSE]] 토큰 감지 및 종료 정책
-│   ├── convo_policy.py         # 대화 턴 수 제한, 액티비티 턴 판정
+│   ├── convo_policy.py         # 액티비티 턴 판정·중복 제안 방지
 │   ├── task_recommend.py       # 태스크 추천 컨텍스트 로드/저장
 │   ├── task_llm_service.py     # 태스크 추천 LLM 호출
 │   ├── account_deletion.py     # 회원 탈퇴 유예 삭제 로직 (delete_account/sweep_due_account_deletions)
@@ -216,7 +216,7 @@ Client                              Server
   │<─ message ───────────────────── │ 전체 응답 텍스트
   │<─ message_end ────────────────  │ EmotionStep(assistant) 저장
   │                                 │
-  │  (반복, 최대 SESSION_MAX_TURNS 턴, 특정 시점엔 task_recommend_ok 도 도착 가능) │
+  │  (반복. 길이는 흐름 규칙이 마무리로 이끎, 특정 시점엔 task_recommend_ok 도 도착 가능) │
   │                                 │
   │── close 또는 [[CONFIRM_CLOSE]] 감지 ─→│ 세션 ended_at 기록
   │<─ close_ok ────────────────────  │ ↓ 비동기 실행

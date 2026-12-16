@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily DB backup at 05:30 KST (after the 03:00 keepalive window)
+
+[Timer]
+OnCalendar=*-*-* 20:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
