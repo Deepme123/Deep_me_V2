@@ -44,8 +44,9 @@ Deep_me_V2/
 ├── frontend/               # 프론트엔드 (별도 레포 클론, git 추적 제외)
 ├── alembic/                # DB 마이그레이션
 ├── deploy/oracle-test/     # Oracle 테스트 VM 배포 스크립트·systemd 유닛
+├── deploy/oracle-prod/     # Oracle 운영 VM 배포 설정·백업·알림·로그 설정
 ├── scripts/                # 운영 보조 스크립트
-├── .github/workflows/      # CI(ci.yml), 테스트 서버 배포(deploy-test.yml)
+├── .github/workflows/      # CI(ci.yml), Oracle 배포(deploy-test.yml·deploy-prod.yml → 공용 deploy-oracle.yml)
 ├── tests/                  # 테스트 모음
 └── docs/                   # 문서 (인수인계 포함)
 ```
