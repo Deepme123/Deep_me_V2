@@ -54,13 +54,17 @@
   sudo install -m 755 -o root -g root deepme-alert.sh /usr/local/sbin/deepme-alert
   sudo install -m 644 deepme-alert@.service /etc/systemd/system/ && sudo systemctl daemon-reload
   ```
-- 암호화 공개 키는 `/etc/deepme/backup-recipient.txt`. **복호화 키는 VM에 없다**(관리자 PC 보관). 백업에는 사용자 대화 원문이 들어 있다.
+- 암호화 공개 키는 `/etc/deepme/backup-recipient.txt`. **복호화 키는 VM에 없다** — 관리자 PC의 파일과, 관리자가 따로 보관하는 사본 하나(2026-12-16, 위치는 레포에 적지 않음). 키가 모두 사라지면 백업을 풀 수 없다. 백업에는 사용자 대화 원문이 들어 있다.
 - 복원: 관리자 PC에서 버킷의 파일을 받아(`oci os object get --bucket-name deepme-prod-backup --name <파일> --file <파일>`) `age -d -i <키> 파일.dump.age > deepme.dump` → Postgres 17의 `pg_restore`.
 - **버킷 권한**(콘솔에서 생성, 컴파트먼트는 루트 하나):
   - 동적 그룹 `deepme-prod-backup`: 이 VM의 인스턴스 OCID 한 개.
   - 정책 `deepme-prod-backup`: 그 동적 그룹이 이 버킷에 `OBJECT_CREATE`·`OBJECT_INSPECT`만, 버킷은 `read`. VM은 지우기·덮어쓰기·내려받기를 못 해서 VM이 털려도 바깥 백업은 지울 수 없다(인스턴스 주체로 실측, 거부는 404로 온다).
   - 버킷 수명주기 규칙 `delete-after-30d`(30일 뒤 삭제)와, 그 규칙을 서비스가 실행하게 하는 정책 `objectstorage-lifecycle`(`objectstorage-ap-tokyo-1`에 조회·삭제 권한).
 - 보관: VM 안 14일, 버킷 30일. 버킷은 같은 리전(도쿄)이라 리전 전체 장애에는 대비하지 않는다.
+- **전환 전에는 지금 운영인 Render DB도 같이 받는다**(Render 쪽 자동 백업이 확인되지 않음). Oracle DB 단계와 따로 돌아 한쪽이 실패해도 다른 쪽은 받고, 하나라도 실패하면 알림이 간다. 같은 스크립트가 `render-deepme-*.dump.age`로 VM에 14일, 버킷 `render/` 아래 30일 둔다.
+  접속 정보는 `/etc/deepme/render-db.env`(`PGHOST`·`PGPORT`·`PGUSER`·`PGDATABASE`·`PGSSLMODE=require`)와 `/etc/deepme/render-db.pgpass`(둘 다 root 600)이고,
+  비밀번호가 명령줄에 보이지 않게 libpq 환경변수·pgpass로 넘긴다. Render DB 비밀번호를 바꾸면 pgpass를 고친다(백업이 실패하면 알림이 온다).
+  전환하면 두 파일을 지운다(파일이 없으면 이 단계는 건너뜀). 2026-12-16 버킷의 Render 백업을 받아 Postgres 17에 복원 확인(사용자 95·세션 961·`0022`).
 
 ## 로그
 
