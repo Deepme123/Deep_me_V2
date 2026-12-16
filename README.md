@@ -14,15 +14,15 @@
 
 | 항목 | 사항 |
 |------|------|
-| **Backend** | Python FastAPI + SQLModel + PostgreSQL + Alembic(로컬·CI·테스트 서버는 Python 3.11·Postgres 16, 운영 버전은 미확인) |
-| **LLM** | OpenAI (gpt-4o-mini 기본) / Anthropic Claude (전환 가능) |
+| **Backend** | Python FastAPI + SQLModel + PostgreSQL + Alembic(로컬·CI·테스트 서버는 Python 3.11·Postgres 16, 운영 Render는 Python 3.13·Postgres 17) |
+| **LLM** | OpenAI / Anthropic Claude (`LLM_PROVIDER`로 전환). 모델은 `LLM_MODEL`, 없으면 코드 기본값 `gpt-6-luna`(`app/core/llm_settings.py`). 응답 실패 시 예비 모델 `LLM_BACKUP_MODELS`(기본 `gpt-4o-mini,gpt-4o`) |
 | **Auth** | Google OAuth 2.0 + JWT (Access/Refresh Token 이중 구조) |
-| **Frontend** | React 19 + TypeScript + Vite + React Router v7 |
-| **Deploy** | Render (Web Service + PostgreSQL) |
+| **Frontend** | Flutter 앱·웹(별도 레포, [docs/handover/FRONTEND.md](docs/handover/FRONTEND.md)) |
+| **Deploy** | 운영: Render(Web Service + PostgreSQL, `main` push 웹훅). 테스트: Oracle Cloud VM(`develop` push, GitHub Actions) |
 
 ## 서비스 구조
 
-이 프로젝트는 **Python 모노레포** 내 여러 FastAPI 서브앱으로 구성됩니다.
+이 프로젝트는 **Python 모노레포**이며, 세 도메인의 라우터를 하나의 FastAPI 앱에 붙입니다(`include_router`).
 
 - `app/backend`: 인증, 감정대화, 태스크 API, WebSocket
 - `app/analyze`: 분석카드(`AnalysisCard`) 자동 생성, 요약
@@ -35,7 +35,7 @@
 ```
 Deep_me_V2/
 ├── app/                    # Python 백엔드
-│   ├── main.py             # 전체 서비스 마운트 진입점
+│   ├── main.py             # 통합 진입점(도메인 라우터를 prefix와 함께 등록)
 │   ├── backend/            # 인증, 감정대화, 태스크 API
 │   ├── analyze/            # 분석카드 생성 서비스
 │   ├── desire/             # 욕구/필요 분석 서비스
@@ -43,6 +43,9 @@ Deep_me_V2/
 │   └── db/                 # DB 세션 관리
 ├── frontend/               # 프론트엔드 (별도 레포 클론, git 추적 제외)
 ├── alembic/                # DB 마이그레이션
+├── deploy/oracle-test/     # Oracle 테스트 VM 배포 스크립트·systemd 유닛
+├── scripts/                # 운영 보조 스크립트
+├── .github/workflows/      # CI(ci.yml), 테스트 서버 배포(deploy-test.yml)
 ├── tests/                  # 테스트 모음
 └── docs/                   # 문서 (인수인계 포함)
 ```
@@ -175,15 +178,20 @@ pytest --cov=app --cov-report=term-missing
 
 ## 배포
 
-현재 **Render** 플랫폼 사용:
+| 환경 | 대상 | 배포 경로 |
+|------|------|-----------|
+| 운영 | Render(`deep-me-v1.onrender.com`) | `main` push → GitHub 웹훅(`/webhook/github`) → Render Deploy Hook |
+| 테스트 | Oracle Cloud VM(`api-test.deepme.site`) | `develop` push → `deploy-test.yml`(CI 통과 뒤 SSH 배포), [deploy/oracle-test/README.md](deploy/oracle-test/README.md) |
+
+운영 Render 서비스 설정:
 
 | 항목 | 값 |
 |------|-----|
 | 실행 명령 | `uvicorn app.main:app` |
 | 사전 배포 | `alembic upgrade head` |
-| DB | Render PostgreSQL (또는 Neon) |
+| DB | Render PostgreSQL |
 
-전체 환경변수 목록과 배포 절차는 [docs/handover/DEPLOYMENT.md](docs/handover/DEPLOYMENT.md)를 참조하세요.
+전체 환경변수 목록과 배포 절차는 [docs/handover/DEPLOYMENT.md](docs/handover/DEPLOYMENT.md), CI와 배포 트리거는 [docs/handover/CI_CD.md](docs/handover/CI_CD.md)를 참조하세요.
 
 ## 문서
 
@@ -194,10 +202,14 @@ pytest --cov=app --cov-report=term-missing
 - [docs/handover/DEPLOYMENT.md](docs/handover/DEPLOYMENT.md) — 배포 및 환경 설정
 - [docs/handover/DEVELOPMENT_GUIDE.md](docs/handover/DEVELOPMENT_GUIDE.md) — 로컬 개발 가이드
 - [docs/handover/FRONTEND.md](docs/handover/FRONTEND.md) — 프론트엔드 구조
+- [docs/handover/CI_CD.md](docs/handover/CI_CD.md) — CI와 배포 트리거
+- [docs/handover/DISCORD_METRICS.md](docs/handover/DISCORD_METRICS.md) — Discord 지표 조회 슬래시 명령
+- [docs/handover/COMMIT_HISTORY.md](docs/handover/COMMIT_HISTORY.md) — 커밋 이력(2026-05-10 생성)
+- [deploy/oracle-test/README.md](deploy/oracle-test/README.md) — Oracle 테스트 서버 구성·배포
 
 ## 중요 사항
 
-1. **`[[CONFIRM_CLOSE]]` 마커**: 대화 자동 종료는 이 문자열이 모델 응답 끝에 있을 때만 트리거됩니다.
+1. **대화 종료**: 모델 응답의 `[[CONFIRM_CLOSE]]` 마커가 종료 확인 플로우를 시작합니다. 흐름 규칙이 종료 단계(`ENDING_STEPS`)에 이르면 마커가 없어도 서버가 세션을 닫습니다(`force_close`, `app/backend/services/convo_flow.py`).
 2. **JWT_SECRET_KEY 필수**: 운영 환경에서는 반드시 강력한 랜덤 키로 설정하세요.
 3. **LLM 프로바이더**: `LLM_PROVIDER=anthropic` 으로 OpenAI/Claude 전환 가능.
 4. **리프레시 토큰 재사용**: 탈취된 토큰 재사용 시 해당 유저의 모든 세션이 무효화됩니다.
