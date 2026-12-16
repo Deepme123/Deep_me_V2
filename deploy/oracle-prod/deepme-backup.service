@@ -1,0 +1,9 @@
+[Unit]
+Description=deepme production DB backup (pg_dump, age-encrypted)
+After=postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/usr/local/sbin/deepme-backup

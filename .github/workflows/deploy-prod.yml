@@ -1,0 +1,35 @@
+name: Deploy prod (Oracle)
+
+# main을 Oracle 운영 서버(api.deepme.site)에 배포한다. 설정은 deploy/oracle-prod/README.md.
+# 전환 전(#118)에는 Render 운영과 함께 돈다. 앱은 아직 이 주소를 쓰지 않는다.
+on:
+  push:
+    branches: [main]
+    # 문서만 바뀐 push는 배포하지 않는다(/webhook/github의 is_docs_only_push와 같은 기준).
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+  workflow_dispatch:
+
+# 배포가 겹치지 않게 하되, 마이그레이션 도중 끊기지 않도록 진행 중인 배포는 취소하지 않는다.
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+# 전환 전에는 DISCORD_WEBHOOK_URL_ORACLE_PROD secret을 두지 않아 알림을 보내지 않는다(Render 운영 배포 알림과 겹치지 않게).
+jobs:
+  deploy:
+    uses: ./.github/workflows/deploy-oracle.yml
+    with:
+      branch: main
+      host: api.deepme.site
+      known_hosts: deploy/oracle-prod/known_hosts
+      ssh_key_secret_name: ORACLE_PROD_SSH_KEY
+      env_label: 운영·Oracle
+      service: deepme-prod
+    secrets:
+      ssh_key: ${{ secrets.ORACLE_PROD_SSH_KEY }}
+      discord_webhook_url: ${{ secrets.DISCORD_WEBHOOK_URL_ORACLE_PROD }}
