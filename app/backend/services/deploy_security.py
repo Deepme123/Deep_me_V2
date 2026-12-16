@@ -17,13 +17,14 @@ def _verify_signature(payload_bytes: bytes, signature: str, secret: str) -> bool
 
 
 def _signature_required_and_valid(raw_body: bytes, signature: str) -> bool:
-    """GITHUB_WEBHOOK_SECRET이 설정된 경우, 서명이 없거나 틀리면 거부.
+    """서명이 GITHUB_WEBHOOK_SECRET으로 맞을 때만 받는다.
 
-    이전엔 `signature` 헤더 자체가 없으면 검증을 통째로 스킵해서
-    헤더를 안 보내는 것만으로 인증을 우회할 수 있었음.
+    시크릿이 없는 서버(Render 밖 Oracle VM 등)는 모두 거부한다. 예전에는 검사를 건너뛰어
+    누구나 가짜 push로 "배포 훅 미설정" 오류 알림을 띄울 수 있었다(#168).
+    서명 헤더가 없어도 거부한다(헤더를 빼는 것만으로 우회되지 않게).
     """
     if not GITHUB_WEBHOOK_SECRET:
-        return True
+        return False
     if not signature:
         return False
     return _verify_signature(raw_body, signature, GITHUB_WEBHOOK_SECRET)

@@ -89,7 +89,7 @@ pull_request 이벤트는 배포와 무관하게 "무엇이 merge됐는지" 기�
 
 | 변수 | 용도 |
 |------|------|
-| `GITHUB_WEBHOOK_SECRET` | 웹훅 서명 검증. 미설정 시 서명 검증을 통째로 건너뜀(로컬/테스트 편의용 — 운영에서는 반드시 설정) |
+| `GITHUB_WEBHOOK_SECRET` | 웹훅 서명 검증. 서명이 맞지 않거나 이 값이 없으면 응답 전에 401로 거부한다(#168). 웹훅을 받는 서버(Render 운영)에만 둔다 |
 | `RENDER_DEPLOY_HOOK_URL_PROD` | Render Deploy Hook URL. 미설정 시 배포가 트리거되지 않고 실패 알림만 감 |
 | `RENDER_API_KEY_PROD`, `RENDER_SERVICE_ID_PROD` | 배포 상태 폴링용 (선택 — 없으면 트리거 성공만 확인) |
 | `DISCORD_WEBHOOK_URL_PROD` | 배포/PR 알림을 받을 채널. `DISCORD_ERROR_WEBHOOK_URL`(에러 로그용)과는 별개. 테스트 서버 배포 알림은 Actions Secret `DISCORD_WEBHOOK_URL_TEST`(아래) |
