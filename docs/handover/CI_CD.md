@@ -97,7 +97,7 @@ pull_request 이벤트는 배포와 무관하게 "무엇이 merge됐는지" 기�
 ### Oracle 테스트 서버 (`.github/workflows/deploy-test.yml`)
 
 테스트 서버를 Oracle Cloud VM(`https://api-test.deepme.site`)으로 옮기면서, `develop` 배포는 GitHub Actions가 맡습니다.
-`develop` push(문서만 바꾼 push 제외)와 수동 실행 때 배포할 커밋(push는 그 커밋, 수동 실행은 그 시점의 `develop`)으로 먼저 `ci.yml`(테스트·마이그레이션 검사)을 돌리고,
+`develop` push(문서만 바꾼 push 제외 — `docs/` 아래와 모든 폴더의 `.md`, 운영 `deploy-prod.yml`도 같음, #173)와 수동 실행 때 배포할 커밋(push는 그 커밋, 수동 실행은 그 시점의 `develop`)으로 먼저 `ci.yml`(테스트·마이그레이션 검사)을 돌리고,
 통과하면 SSH로 VM에 들어가 그 커밋을 인자로 `deploy/oracle-test/deploy.sh`를 실행합니다. VM은 그 커밋이 `develop`에 있는지 확인하고
 정확히 그 커밋을 배포하므로, CI가 도는 사이 `develop`이 앞서 나가도 검사 안 된 커밋은 나가지 않습니다. CI가 실패하면 배포하지 않고 Discord에 실패로 알립니다:
 지정한 커밋으로 코드 갱신 → `pip install` → `alembic upgrade head` → `systemctl restart deepme-test` → `/health/db` 확인.
