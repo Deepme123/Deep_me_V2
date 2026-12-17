@@ -241,6 +241,10 @@ async def github_webhook(request: Request):
     if event_type not in ("push", "pull_request"):
         return {"message": f"'{event_type}' 이벤트는 처리 안 해 (push, pull_request만 처리함)"}
 
+    # 응답 전에 서명부터 본다. 백그라운드에서만 보면 잘못된 요청에도 200을 돌려준다(#168).
+    if not _signature_required_and_valid(body, signature):
+        raise HTTPException(status_code=401, detail="서명 검증 실패")
+
     try:
         payload = json.loads(body)
     except json.JSONDecodeError:

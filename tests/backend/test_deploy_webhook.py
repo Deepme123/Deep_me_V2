@@ -30,9 +30,51 @@ class TestSignatureRequiredAndValid:
         body = b'{"ref": "refs/heads/main"}'
         assert security._signature_required_and_valid(body, _sign(body, "my-secret")) is True
 
-    def test_no_secret_configured_skips_verification(self, monkeypatch):
+    # 시크릿이 없는 서버는 서명이 있어도 거부한다(#168).
+    @pytest.mark.parametrize("signature", ["", "sha256=deadbeef", _sign(b"{}", "")])
+    def test_no_secret_configured_rejects(self, monkeypatch, signature):
         monkeypatch.setattr(security, "GITHUB_WEBHOOK_SECRET", "")
-        assert security._signature_required_and_valid(b"{}", "") is True
+        assert security._signature_required_and_valid(b"{}", signature) is False
+
+
+class TestWebhookRouteRejectsBeforeScheduling:
+    """서명이 틀리면 응답 전에 401을 주고 파이프라인을 띄우지 않는다(#168)."""
+
+    def _client(self, monkeypatch, secret):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from app.backend.routers import deploy_webhook
+
+        monkeypatch.setattr(security, "GITHUB_WEBHOOK_SECRET", secret)
+        started = []
+
+        async def _fake(*args, **kwargs):
+            started.append(args)
+
+        monkeypatch.setattr(deploy_webhook, "_run_pipeline", _fake)
+        monkeypatch.setattr(deploy_webhook, "_run_pr_pipeline", _fake)
+        app = FastAPI()
+        app.include_router(deploy_webhook.router)
+        return TestClient(app), started
+
+    @pytest.mark.parametrize("event", ["push", "pull_request"])
+    @pytest.mark.parametrize("secret", ["", "my-secret"])
+    def test_unsigned_request_gets_401(self, monkeypatch, event, secret):
+        client, started = self._client(monkeypatch, secret)
+        resp = client.post("/webhook/github", content=b"{}", headers={"X-GitHub-Event": event})
+        assert resp.status_code == 401
+        assert started == []
+
+    def test_signed_push_is_accepted(self, monkeypatch):
+        client, started = self._client(monkeypatch, "my-secret")
+        body = b'{"ref": "refs/heads/main"}'
+        resp = client.post(
+            "/webhook/github", content=body,
+            headers={"X-GitHub-Event": "push", "X-Hub-Signature-256": _sign(body, "my-secret")},
+        )
+        assert resp.status_code == 200
+        assert len(started) == 1
 
 
 class TestIsGithubApiUrl:

@@ -164,7 +164,7 @@ push의 모든 커밋이 문서(`docs/` 아래, 저장소 루트의 `*.md`)만 �
 Render 대시보드의 자체 Auto-Deploy가 켜져 있으면 이 판단과 상관없이 Render가 배포하므로, 이 웹훅만 배포 경로여야 한다.
 
 ```env
-GITHUB_WEBHOOK_SECRET=              # /webhook/github 서명(HMAC) 검증용
+GITHUB_WEBHOOK_SECRET=              # /webhook/github 서명(HMAC) 검증용. 없으면 웹훅 요청을 모두 거부(#168)
 
 RENDER_DEPLOY_HOOK_URL_PROD=        # 운영(deep-me-v2) Deploy Hook URL
 RENDER_API_KEY_PROD=                # 운영 배포 상태 폴링용 API 키
