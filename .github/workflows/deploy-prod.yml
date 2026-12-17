@@ -5,10 +5,12 @@ name: Deploy prod (Oracle)
 on:
   push:
     branches: [main]
-    # 문서만 바뀐 push는 배포하지 않는다(/webhook/github의 is_docs_only_push와 같은 기준).
+    # 문서만 바뀐 push는 배포하지 않는다: docs/ 아래와 모든 폴더의 .md(서버 코드가 읽는 .md는 없다).
+    # "*.md"는 최상위만 뺀다(*는 /를 넘지 않음) — deploy/ 아래 문서만 바꿔도 배포되던 문제(#173).
+    # Render 웹훅의 is_docs_only_push는 최상위 .md만 본다(전환 뒤 제거 예정).
     paths-ignore:
       - "docs/**"
-      - "*.md"
+      - "**.md"
   workflow_dispatch:
 
 # 배포가 겹치지 않게 하되, 마이그레이션 도중 끊기지 않도록 진행 중인 배포는 취소하지 않는다.
