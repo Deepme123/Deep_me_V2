@@ -24,8 +24,8 @@
 
 이 프로젝트는 **Python 모노레포**이며, 세 도메인의 라우터를 하나의 FastAPI 앱에 붙입니다(`include_router`).
 
-- `app/backend`: 인증, 감정대화, 태스크 API, WebSocket
-- `app/analyze`: 분석카드(`AnalysisCard`) 자동 생성, 요약
+- `app/backend`: 인증, 감정대화, WebSocket
+- `app/analyze`: 분석카드(`AnalysisCard`) 자동 생성, 만족도
 - `app/desire`: 8가지 욕구 분석 및 우선순위 도출, 사용자 욕구 선택 저장(`UserNeedSelection`)
 
 모두 단일 Uvicorn 프로세스(`app.main:app`)에서 실행됩니다.
@@ -36,7 +36,7 @@
 Deep_me_V2/
 ├── app/                    # Python 백엔드
 │   ├── main.py             # 통합 진입점(도메인 라우터를 prefix와 함께 등록)
-│   ├── backend/            # 인증, 감정대화, 태스크 API
+│   ├── backend/            # 인증, 감정대화
 │   ├── analyze/            # 분석카드 생성 서비스
 │   ├── desire/             # 욕구/필요 분석 서비스
 │   ├── core/               # LLM 추상화, 공통 설정

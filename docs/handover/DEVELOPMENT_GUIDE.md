@@ -145,15 +145,14 @@ tests/
 │   ├── test_logging_config.py               # Discord 에러 웹훅 로깅
 │   ├── test_prompt_loader.py                # 프롬프트 로더
 │   ├── test_stream_bridge.py                # 스트리밍 브리지
-│   └── test_task_llm_service.py             # 태스크 추천 서비스
+│   └── test_task_llm_service.py             # 태스크 추천 서비스(WS)
 ├── analyze/
-│   ├── test_cards_from_session.py           # 세션 기반 카드 생성
+│   ├── test_cards_from_session.py           # 세션 대화 → 카드 생성·저장(card_store)
 │   ├── test_empty_cards_filtered.py         # 빈 카드 필터링
 │   ├── test_llm_card.py                     # LLM 카드 생성
 │   ├── test_risk.py                          # 위험 키워드/레벨 판정
 │   ├── test_satisfaction.py                 # 만족도 upsert/조회
-│   ├── test_schema_migrations.py            # 스키마 마이그레이션
-│   └── test_summaries.py                    # 요약 목록 조회
+│   └── test_schema_migrations.py            # 스키마 마이그레이션
 ├── desire/
 │   ├── test_need_analyzer.py                # 욕구분석
 │   ├── test_need_card_analyze_auth.py       # /need-cards/analyze 세션 소유권 검증

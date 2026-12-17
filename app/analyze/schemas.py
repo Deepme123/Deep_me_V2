@@ -4,19 +4,10 @@ from datetime import datetime
 from typing import List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 
-# ===== Session =====
-
-class SessionOut(BaseModel):
-    session_id: UUID
-    user_id: UUID
-    started_at: datetime
-    ended_at: Optional[datetime] = None
-
-
-# ===== Card (수동 생성/조회용) =====
+# ===== Card =====
 
 class EmotionEntry(BaseModel):
     primary: str
@@ -95,7 +86,7 @@ class SatisfactionRatingOut(BaseModel):
     updated_at: datetime
 
 
-# ===== Auto Analyze용 스키마 =====
+# ===== 대화 턴(카드 생성 입력) =====
 
 class ConversationTurn(BaseModel):
     role: str = Field(
@@ -111,34 +102,3 @@ class ConversationTurn(BaseModel):
         default=None,
         description="선택: 타임스탬프",
     )
-
-
-class AutoCardRequestBase(BaseModel):
-    title_hint: Optional[str] = Field(
-        default=None,
-        description="요약/제목 힌트(선택)",
-    )
-
-
-class AutoCardCreate(AutoCardRequestBase):
-    conversation_log: List[ConversationTurn] = Field(
-        default_factory=list,
-        description="기존 방식: 호출자가 대화 로그를 직접 전달",
-    )
-
-
-class AutoCardGenerateRequest(AutoCardRequestBase):
-    session_id: Optional[UUID] = Field(
-        default=None,
-        description="권장 방식: 기존 세션을 참조해 서버가 대화 로그를 재구성",
-    )
-    conversation_log: Optional[List[ConversationTurn]] = Field(
-        default=None,
-        description="호환 방식: 기존 호출자는 대화 로그를 직접 전달 가능",
-    )
-
-    @model_validator(mode="after")
-    def validate_input_source(self) -> "AutoCardGenerateRequest":
-        if self.session_id is None and not self.conversation_log:
-            raise ValueError("Either session_id or conversation_log must be provided.")
-        return self
