@@ -27,7 +27,7 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
 - [ ] **사용자 안내 채널.** 점검 공지·업데이트 안내·방침 개정 "서비스 내 고지"를 어디로 할지(앱에 공지 수단이 없다: 스토어 설명, SNS, 웹 첫 화면 등)
 - [ ] 전환 일시와 점검 시간(쓰기 중단 구간). 방침 고지(시행 최소 7일 전, #118)와 Play 심사 시간을 거꾸로 세어 일정을 잡는다
 - [ ] Render 종료 기준: 구버전 사용자가 "빠졌다"고 볼 지표(Render 요청 로그 수, GA4 `app_version` 분포 등)와 기준값
-- [ ] 웹 쿠키 세션(#144)을 같은 날 켤지, 전환 뒤 따로 켤지(켜려면 운영 `AUTH_SET_COOKIE_ON_POST=true`, 정식 웹 `WEB_COOKIE_AUTH=true`)
+- [x] 웹 쿠키 세션(#144)은 전환 당일, 스모크 테스트 뒤 별도 단계로 켠다(2026-12-17 결정, 2번 11단계). 쿠키는 웹·서버가 같은 사이트일 때만 붙어 전환 전에는 켤 수 없다
 - [ ] Discord 지표 명령(`/discord/interactions`)을 운영 서버로 옮길지. 지금은 Oracle 테스트 서버에만 켜져 있다(`DISCORD_APP_PUBLIC_KEY`).
   Discord 앱의 Interactions Endpoint URL은 하나뿐이라 옮기면 테스트 서버 명령은 끊긴다
 - [ ] 서버 웹 OAuth 흐름(`/auth/login/google`·`/auth/callback`, `GOOGLE_REDIRECT_URI`)을 쓰는 곳이 있는지. 운영 `prod.env`에는 Render 백업 값이 그대로 들어 있다
@@ -49,6 +49,8 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
   `draft:true`는 심사 제출을 미룰 뿐이라, 관리형 게시가 꺼져 있으면 제출한 뒤 승인 즉시 공개된다(draft로 올려도 제출 전에 관리형 게시를 켠다).
   확인: Play Console 게시 개요에서 "검토 완료, 게시 대기" 상태. 관리형 게시를 켜 두면 이후 릴리스·등록정보 변경도 수동 게시가 필요하므로 전환 뒤 끌지 정한다
 - [ ] 정식 웹은 전환 당일 `fastlane web_release`(`prodHost` 바뀐 빌드)
+- [ ] **쿠키 세션 준비(#144)**: 정식 웹 배포 스크립트(`scripts/web/deploy_release.sh`)가 `--dart-define=WEB_COOKIE_AUTH=true`를 넣을 수 있게 한다(지금은 없음. 2번 9단계는 플래그 없이, 11단계에서 플래그를 넣어 다시 배포)
+- [ ] **쿠키 수명 결정(#144)**: 지금은 access token 수명과 같아 운영 500일이고 Chrome은 쿠키 만료를 400일로 줄인다. 400일 뒤에는 앱이 로그인 상태로 보지만 쿠키가 없어 첫 401에서 재로그인한다. 그대로 둘지 정한다
 
 ### 서버 코드·설정
 - [ ] **GitHub 웹훅(`/webhook/github`)은 전환 뒤 제거한다**(2026-12-17 결정). 지금 GitHub 레포 웹훅은 Render 운영을 가리키고, Render 운영의 유일한 배포 경로다
@@ -63,7 +65,7 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
 
 ### 운영 VM
 - [ ] 무중단 배포(블루그린)를 할지. 안 하면 배포 때마다 재시작 수 초 동안 끊긴다
-- [ ] **최종 복원 리허설**: 2번 1단계(배포 동결), 5단계(복원)와 그 확인, 7단계(기동), 11단계(동결 해제)를 지금 복사본으로 한 번 돌려 걸리는 시간과 권한을 확인한다(4단계 Render 쓰기 중단은 하지 않는다).
+- [ ] **최종 복원 리허설**: 2번 1단계(배포 동결), 5단계(복원)와 그 확인, 7단계(기동), 12단계(동결 해제)를 지금 복사본으로 한 번 돌려 걸리는 시간과 권한을 확인한다(4단계 Render 쓰기 중단은 하지 않는다).
   이때 5단계의 실제 명령(Render 접속 정보를 root로 읽어 `pg_dump`하는 부분 포함)을 확정해 이 문서에 넣는다.
   리허설 7단계(기동) 전에 Oracle `prod.env`에서 `DISCORD_DELETION_WEBHOOK_URL`을 뺀다 — 복원하면 Render의 탈퇴 예약이 들어와, Render가 운영인 동안 같은 탈퇴 완료 알림이 두 번 간다. 2번 6단계에서 다시 넣는다
 - [ ] 웹 프리뷰를 테스트 서버로 되돌리기(`fastlane web_preview`) — 단, 2번 8단계 스모크 테스트에 Oracle 운영을 부르는 웹 빌드가 필요하므로 그 뒤에 한다
@@ -107,8 +109,15 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
    GA4·Sentry 분류는 여기서 확인할 수 없다(3절 직후 확인에서)
 9. [ ] 정식 웹 배포(`fastlane web_release`), Play 릴리스 게시(관리형 게시에서 게시)
 10. [ ] Render의 알림 끄기: Render env에서 `DISCORD_DELETION_WEBHOOK_URL`·`DISCORD_ERROR_WEBHOOK_URL` 제거(Render가 살아 있으면 자기 DB에서 같은 사용자를 삭제하고 알림을 또 보낸다)
-11. [ ] 배포 동결 해제: `gh workflow enable deploy-prod.yml`(동결 중 main에 push가 있었다면 자동으로 다시 돌지 않으므로 `workflow_dispatch`로 실행)
-12. [ ] 점검 종료 공지
+11. [ ] **쿠키 세션 켜기(#144)** — 서버 이전 문제와 섞이지 않게 8단계 스모크 테스트가 통과한 뒤 따로 한다.
+    1. Oracle `prod.env`에 `AUTH_SET_COOKIE_ON_POST=true` → 재시작. 스위치를 켜면 모든 로그인 응답에 쿠키(`Set-Cookie`)가 붙지만, 본문에서 토큰을 빼는 건 `cookie_session: true`를 보낸 요청뿐이다.
+       앱과 플래그 없는 웹은 본문 토큰을 쓰고 쿠키는 저장하지 않는다(서버 로그·curl에서 이들 응답에 쿠키가 보여도 정상)
+    2. 정식 웹을 `WEB_COOKIE_AUTH=true`로 다시 배포(`fastlane web_release`)
+    3. 실브라우저로 `deepme.site`에서 로그인 → 감정대화(WebSocket 쿠키 인증) → 로그아웃(`POST /auth/logout`이 쿠키를 지움). 서버 로그로 확인.
+       예전에 로그인해 토큰을 가진 웹 사용자는 계속 헤더로 인증되고, 새로 로그인할 때 쿠키로 바뀐다(앱이 요청마다 표식인지 토큰인지 본다)
+    되돌리기: 플래그 없이 정식 웹을 다시 배포(서버 스위치는 켜 둬도 된다). 쿠키로 로그인한 웹 사용자는 표식이 남아 첫 API 요청이 401이 되고 한 번 재로그인한다(데이터 손실 없음)
+12. [ ] 배포 동결 해제: `gh workflow enable deploy-prod.yml`(동결 중 main에 push가 있었다면 자동으로 다시 돌지 않으므로 `workflow_dispatch`로 실행)
+13. [ ] 점검 종료 공지
 
 ## 3. 직후 확인 (전환 뒤 24시간)
 
