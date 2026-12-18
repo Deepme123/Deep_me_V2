@@ -25,7 +25,6 @@ def test_import_safe_modules_do_not_require_runtime_env_at_import_time():
         "POSTGRES_USER",
         "POSTGRES_PASSWORD",
         "GOOGLE_CLIENT_ID",
-        "GOOGLE_CLIENT_SECRET",
     ]:
         env.pop(key, None)
     env.setdefault("JWT_SECRET_KEY", "test-import-smoke-secret")

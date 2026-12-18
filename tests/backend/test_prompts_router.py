@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, SQLModel, create_engine, select
 
 os.environ.setdefault("JWT_SECRET_KEY", "test_secret")
 os.environ.setdefault("JWT_REFRESH_SECRET", "test_refresh")
@@ -20,6 +20,7 @@ if str(ROOT_DIR) not in sys.path:
 
 prompts_router_module = importlib.import_module("app.backend.routers.prompts")
 prompt_loader = importlib.import_module("app.backend.core.prompt_loader")
+PromptRevision = importlib.import_module("app.backend.models.prompt_revision").PromptRevision
 db_session_module = importlib.import_module("app.db.session")
 
 
@@ -108,7 +109,7 @@ def test_put_judge_prompt_applies_immediately(client):
     assert prompt_loader.get_judge_prompt() == prompt_loader.get_file_prompt("judge")
 
 
-def test_delete_resets_to_file_and_history_keeps_all(client):
+def test_delete_resets_to_file_and_history_keeps_all(client, engine):
     client.put("/prompts/task", json={"content": "v1"})
     client.put("/prompts/task", json={"content": "v2"})
 
@@ -118,9 +119,13 @@ def test_delete_resets_to_file_and_history_keeps_all(client):
     assert res.json()["source"] == "file"
     assert prompt_loader.get_task_prompt() == prompt_loader.get_file_prompt("task")
 
-    history = client.get("/prompts/task/history").json()
-    assert [h["content"] for h in history] == [None, "v2", "v1"]
-    assert [h["is_reset"] for h in history] == [True, False, False]
+    with Session(engine) as db:
+        rows = db.exec(
+            select(PromptRevision)
+            .where(PromptRevision.prompt_type == "task")
+            .order_by(PromptRevision.revision_id.desc())
+        ).all()
+    assert [r.content for r in rows] == [None, "v2", "v1"]
 
 
 @pytest.mark.parametrize(
@@ -156,4 +161,3 @@ def test_all_routes_404_outside_test_runtime(client, monkeypatch, service_id, se
     assert client.get("/prompts/system").status_code == 404
     assert client.put("/prompts/system", json={"content": "x"}).status_code == 404
     assert client.delete("/prompts/system").status_code == 404
-    assert client.get("/prompts/system/history").status_code == 404

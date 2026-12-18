@@ -26,8 +26,7 @@ def client_with_rate_limit(monkeypatch):
     health_llm 라우터만 검증한다.
 
     app.backend.main을 통째로 reload하면 이미 임포트된 다른 라우터 모듈들과
-    router 객체가 꼬여 다른 테스트 파일에 부작용을 일으키므로(참고:
-    test_deletion_feedback_rate_limit.py) main.py는 건드리지 않는다.
+    router 객체가 꼬여 다른 테스트 파일에 부작용을 일으키므로 main.py는 건드리지 않는다.
 
     rate_limit/health_llm 모듈 reload는 sys.modules에 캐싱된 같은 모듈 객체를
     다시 실행하는 방식이라, 테스트가 끝난 뒤 RATELIMIT_ENABLED=false로 되돌려

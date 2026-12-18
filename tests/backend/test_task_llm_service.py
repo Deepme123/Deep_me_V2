@@ -35,30 +35,6 @@ class TaskLLMServiceTests(unittest.TestCase):
         self.assertIs(result, sentinel)
         mocked.assert_called_once()
 
-    def test_recommend_task_drafts_from_prompt_uses_json_generation(self) -> None:
-        provider = _FakeProvider(
-            payload=[
-                {"title": "산책하기", "description": "10분만 밖으로 나가자."},
-                {"title": "물 마시기", "description": "천천히 한 컵 마신다."},
-            ]
-        )
-
-        with patch.object(task_llm_service, "get_task_provider", return_value=provider):
-            with patch.object(task_llm_service, "get_task_prompt", return_value="system prompt"):
-                drafts = task_llm_service.recommend_task_drafts_from_prompt()
-
-        self.assertEqual(
-            drafts,
-            [
-                task_llm_service.TaskDraft(title="산책하기", description="10분만 밖으로 나가자."),
-                task_llm_service.TaskDraft(title="물 마시기", description="천천히 한 컵 마신다."),
-            ],
-        )
-        messages, schema, _options = provider.json_calls[0]
-        self.assertIn("system prompt", messages[0].content)
-        self.assertEqual(messages[1].content, "지금 나에게 추천해줘.")
-        self.assertEqual(schema.name, "task_recommendations")
-
     def test_recommend_task_drafts_from_session_context_uses_json_generation(self) -> None:
         provider = _FakeProvider(
             payload=[

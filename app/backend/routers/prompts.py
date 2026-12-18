@@ -14,7 +14,7 @@ import hashlib
 from datetime import datetime, timezone
 from typing import Literal, Optional, Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
@@ -131,27 +131,3 @@ def reset_prompt(request: Request, prompt_type: PromptType, db: Annotated[Sessio
     """파일 기본값(resources/*.txt)으로 되돌린다. 초기화도 이력에 NULL 행으로 남긴다."""
     _save_revision(db, prompt_type, None)
     return _current_prompt_response(db, prompt_type)
-
-
-@router.get("/{prompt_type}/history")
-def read_prompt_history(
-    prompt_type: PromptType,
-    db: Annotated[Session, Depends(get_session)],
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
-):
-    rows = db.exec(
-        select(PromptRevision)
-        .where(PromptRevision.prompt_type == prompt_type)
-        .order_by(PromptRevision.revision_id.desc())
-        .limit(limit)
-    ).all()
-    return [
-        {
-            "revision_id": row.revision_id,
-            "content": row.content,
-            "sha256": _sha256(row.content) if row.content else None,
-            "created_at": _iso(row.created_at),
-            "is_reset": row.content is None,
-        }
-        for row in rows
-    ]

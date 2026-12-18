@@ -30,7 +30,7 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
 - [x] 웹 쿠키 세션(#144)은 전환 당일, 스모크 테스트 뒤 별도 단계로 켠다(2026-12-17 결정, 2번 11단계). 쿠키는 웹·서버가 같은 사이트일 때만 붙어 전환 전에는 켤 수 없다
 - [ ] Discord 지표 명령(`/discord/interactions`)을 운영 서버로 옮길지. 지금은 Oracle 테스트 서버에만 켜져 있다(`DISCORD_APP_PUBLIC_KEY`).
   Discord 앱의 Interactions Endpoint URL은 하나뿐이라 옮기면 테스트 서버 명령은 끊긴다
-- [ ] 서버 웹 OAuth 흐름(`/auth/login/google`·`/auth/callback`, `GOOGLE_REDIRECT_URI`)을 쓰는 곳이 있는지. 운영 `prod.env`에는 Render 백업 값이 그대로 들어 있다
+- [x] 서버 웹 OAuth 흐름(`/auth/login/google`·`/auth/callback`): 쓰는 곳이 없어 지웠다(#176). 운영 `prod.env`의 `GOOGLE_CLIENT_SECRET`·`GOOGLE_REDIRECT_URI`는 읽는 코드가 없다
 - [ ] 개인정보 처리 위치: 실제 사용자 데이터는 2026-12-15부터 Oracle 도쿄(운영 VM 복사본·일일 백업·버킷 `render/` 백업)에도 있다. 방침 기재 시점 판단(법적 판단은 미확인)
 
 ## 1. 전환 전 준비
@@ -80,7 +80,7 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
 1. [ ] **배포 동결**: `main` 머지를 멈추고 `gh workflow disable deploy-prod.yml`(Oracle 자동 배포가 복원 중에 서비스를 켜고 마이그레이션을 돌리지 않게). Render의 웹훅 배포도 이 시간대엔 일어나지 않게 한다
 2. [ ] 점검 공지(0번에서 정한 채널)
 3. [ ] **env 재확인**(Render 대시보드 ↔ Oracle `prod.env`, 2026-12-15 이후 바뀐 값): `JWT_SECRET_KEY`·`JWT_REFRESH_SECRET`·`JWT_ALGORITHM`(다르면 전원 로그아웃, 모바일은 refresh 없음),
-   `ACCESS_TOKEN_EXPIRE_MINUTES`(빠지면 코드 기본 120분), `GOOGLE_CLIENT_ID`, LLM 키·모델, `ADMIN_API_SECRET`.
+   `ACCESS_TOKEN_EXPIRE_MINUTES`(빠지면 코드 기본 120분), `GOOGLE_CLIENT_ID`, LLM 키·모델.
    확인: Render가 발급한 실제 토큰으로 `GET https://api.deepme.site/me/bearer` → 200
 4. [ ] **Render 쓰기 중단**(0번에서 정한 방식). 확인: Render DB `pg_stat_activity`에 앱 연결 0, 주요 테이블 행 수·최신 시각이 몇 분 동안 그대로
 5. [ ] **최종 복원(덤프를 VM에서 바로 복원).** VM에는 복호화 키가 없고 버킷에서 내려받을 권한도 없으므로, 암호화 백업을 거치지 않고 Render DB에서 바로 받아 넣는다.

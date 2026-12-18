@@ -16,8 +16,8 @@ Deep_me V2는 **단일 FastAPI 앱** 안에 세 논리적 서비스 패키지(ba
 │                                                     │
 │  app/main.py  ← FastAPI 앱 본체 + 라우터 include     │
 │  ├── app.backend.main:app  가 실제 FastAPI() 인스턴스 │
-│  │     (인증/감정대화/태스크, prefix 없음)             │
-│  ├── /analyze  app.analyze.routers.*  (분석카드/요약/만족도) │
+│  │     (인증/감정대화, prefix 없음)                    │
+│  ├── /analyze  app.analyze.routers.*  (분석카드/만족도) │
 │  └── /desire   app.desire.routers.need_card  (욕구분석) │
 └─────────────────────────────────────────────────────┘
          │                         │
@@ -30,12 +30,10 @@ Deep_me V2는 **단일 FastAPI 앱** 안에 세 논리적 서비스 패키지(ba
 from app.backend.main import app as app
 
 from app.analyze.routers import cards as cards_router
-from app.analyze.routers import summaries as summaries_router
 from app.analyze.routers import satisfaction as satisfaction_router
 from app.desire.routers.need_card import router as need_card_router
 
 app.include_router(cards_router.router, prefix="/analyze")
-app.include_router(summaries_router.router, prefix="/analyze")
 app.include_router(satisfaction_router.router, prefix="/analyze")
 app.include_router(need_card_router, prefix="/desire")
 ```
@@ -64,18 +62,16 @@ app/backend/
 ├── models/
 │   ├── user.py                # User SQLModel
 │   ├── greeting_message.py    # GreetingMessageStat (인사 문구 선택 횟수 카운터)
-│   ├── task.py                 # Task SQLModel
+│   ├── task.py                 # Task SQLModel (WS 태스크 추천이 저장. 읽는 REST API는 없음, #176)
 │   └── refresh_token.py       # RefreshToken SQLModel
 ├── schemas/
-│   ├── emotion.py             # 감정 대화 REST/WS 요청·응답 Pydantic 스키마
-│   └── task.py                 # 태스크 스키마
+│   └── emotion.py             # 감정 대화 REST/WS 요청·응답 Pydantic 스키마
 ├── routers/
 │   ├── auth.py                 # /auth/* (Google OAuth, 토큰 갱신/취소)
-│   ├── emotion.py              # /emotion/* (세션, 스텝 REST API)
+│   ├── emotion.py              # /emotion/sessions (기록 목록)
 │   ├── emotion_ws.py           # /ws/emotion (WebSocket 핸들러)
-│   ├── task.py                  # /tasks/*
 │   ├── health_llm.py           # /health/* (llm 관련)
-│   ├── user.py                  # /users/*
+│   ├── user.py                  # /me (DELETE 탈퇴 예약, GET /me/bearer)
 │   └── deploy_webhook.py       # /webhook/github (GitHub → Render 배포 + Discord 알림)
 ├── services/
 │   ├── llm_service.py          # LLM 추상화 레이어, stream_noa_response
@@ -110,15 +106,14 @@ app/analyze/
 ├── schemas.py             # 카드/만족도 관련 Pydantic 스키마
 ├── models.py               # AnalysisCard, SatisfactionRating SQLModel
 ├── routers/
-│   ├── cards.py            # /api/sessions, /api/cards 라우터
-│   ├── satisfaction.py     # /api/sessions/{id}/satisfaction 라우터
-│   └── summaries.py        # /api/summaries 라우터
+│   ├── cards.py            # GET /api/sessions/{id}/cards 라우터
+│   └── satisfaction.py     # /api/sessions/{id}/satisfaction 라우터
 └── services/
+    ├── card_store.py        # 세션 대화 → 카드 생성·저장 (WS 세션 종료 후처리가 호출)
     ├── llm_card.py          # LLM을 통한 카드 생성 (JSON mode)
     ├── card_content.py      # 카드 본문이 "의미 있는 내용"인지 판정 (빈 카드 필터링)
     ├── prompt_loader.py     # 카드 생성용 프롬프트 로드
-    ├── risk.py               # 위험 키워드 감지, 위험 레벨 판정 (LOW/MEDIUM/HIGH)
-    └── summaries.py          # 요약 목록 조회 서비스
+    └── risk.py               # 위험 키워드 감지, 위험 레벨 판정 (LOW/MEDIUM/HIGH)
 ```
 
 `app/analyze`는 자체 FastAPI 앱이나 DB 세션 팩토리를 갖지 않습니다 — DB는
@@ -327,8 +322,8 @@ Client                              Server                         Google
 ```
 
 Access Token 만료(`ACCESS_TOKEN_EXPIRE_MINUTES`)는 `app/backend/core/tokens.py`가
-기본값 120분으로 읽습니다. `POST /auth/google`, `/auth/google/access`,
-`GET /auth/callback` 세 경로 모두 동일하게 `_get_or_create_user` →
+기본값 120분으로 읽습니다. `POST /auth/google`, `/auth/google/access`
+두 경로 모두 동일하게 `_get_or_create_user` →
 `issue_tokens_for_user`를 거칩니다.
 
 **재사용 감지**: 이미 revoked된 RefreshToken으로 요청 시 해당 유저의 **모든

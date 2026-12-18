@@ -19,24 +19,6 @@ class EmotionSessionRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class EmotionStepRead(BaseModel):
-    step_id: UUID
-    session_id: UUID
-    step_order: int
-    step_type: str
-    user_input: str
-    gpt_response: str
-    created_at: datetime
-    insight_tag: Optional[str]
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class ActiveSessionResponse(BaseModel):
-    session: EmotionSessionRead
-    steps: List["EmotionStepRead"]
-
-
 class EmotionOpenRequest(BaseModel):
     type: Literal["open"] = "open"
     access_token: Optional[str] = None

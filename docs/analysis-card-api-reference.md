@@ -2,37 +2,11 @@
 
 ## 분석카드 REST API
 
-### `POST /analyze/api/sessions`
-
-분석카드용 세션을 생성한다.
-
-### `POST /analyze/api/sessions/{session_id}/cards`
-
-분석카드를 직접 생성한다.
-
-클라이언트가 카드 내용을 직접 만들어 서버에 저장하는 방식이다.
-
-### `POST /analyze/api/sessions/{session_id}/cards/auto`
-
-대화 로그를 직접 넘겨서 분석카드를 자동 생성한다.
-
-클라이언트가 `conversation_log` 를 보내면 서버가 이를 바탕으로 카드를 생성해
-저장한다.
-
-### `POST /analyze/api/sessions/{session_id}/cards/auto-from-session`
-
-저장된 세션 transcript를 읽어서 분석카드를 자동 생성한다.
-
-현재 분석카드 자동 생성의 핵심 API이며, 서버가 `EmotionStep` 기록을 읽어
-분석카드를 생성하고 저장한다.
+카드는 세션 종료 때 WebSocket이 만든다(아래). `POST /analyze/api/sessions`, `POST …/cards`·`…/cards/auto`·`…/cards/auto-from-session`과 `GET /analyze/api/cards/{card_id}`는 #176에서 지웠다.
 
 ### `GET /analyze/api/sessions/{session_id}/cards`
 
 해당 세션의 분석카드 목록을 조회한다.
-
-### `GET /analyze/api/cards/{card_id}`
-
-분석카드 한 건을 조회한다.
 
 ## 분석카드 생성과 연결되는 WebSocket API
 
@@ -64,13 +38,16 @@
 
 ### 모델 자동 종료
 
-자동 종료는 사용자가 대화를 그만두었다고 해서 바로 발생하지 않는다.
+자동 종료는 사용자가 대화를 그만두었다고 해서 바로 발생하지 않는다. 서버는 노아의 답을 보낸 뒤
+다음 둘 중 하나일 때 세션을 닫고(`close_ok`) 분석카드를 만든다(`app/backend/routers/emotion_ws.py`).
 
-현재 구현에서 자동 종료는 모델이 STEP 12 마무리 응답의 맨 끝에
-`[[CONFIRM_CLOSE]]`를 붙였을 때만 동작한다.
+- 서버 흐름 규칙(`app/backend/services/convo_flow.py`)이 종료 단계(`ENDING_STEPS`: 끝인사·먼저끝내기)에
+  이르렀을 때. 노아가 토큰을 붙이지 않아도 닫는다.
+- 노아 응답 끝에 `[[CONFIRM_CLOSE]]`가 붙었을 때(토큰은 스트리밍 중 걸러져 클라이언트에 보이지 않는다).
+  다만 이번 사용자 발화의 대화 기록 순번(`step_order`)이 `MIN_CLOSE_ORDER`(기본 16) 미만이면, 흐름이 종료를
+  지시한 턴(종료 단계이거나, 마무리 밖에서 사용자가 종료에 동의한 턴)이 아닌 한 오발생으로 보고 무시한다.
 
-즉 마무리처럼 보이는 자연어 문구만으로는 자동 종료나 분석카드 생성이
-보장되지 않는다.
+마무리처럼 보이는 자연어 문구만으로는 닫히지 않는다.
 
 ## 분석카드 관련 WebSocket 응답 이벤트
 
