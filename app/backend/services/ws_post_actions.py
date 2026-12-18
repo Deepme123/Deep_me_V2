@@ -90,14 +90,14 @@ async def generate_need_card_async(session_id: UUID, *, card_settled: asyncio.Ev
 
 async def generate_analysis_card_async(session_id: UUID) -> dict:
     def _work() -> dict:
-        from app.analyze.routers.cards import (
-            _load_session_conversation_turns,
-            _analyze_and_store_card,
+        from app.analyze.services.card_store import (
+            analyze_and_store_card,
+            load_session_conversation_turns,
         )
 
         with session_scope() as db:
-            turns = _load_session_conversation_turns(db, session_id)
-            card = _analyze_and_store_card(
+            turns = load_session_conversation_turns(db, session_id)
+            card = analyze_and_store_card(
                 db=db,
                 session_id=session_id,
                 turns=turns,
@@ -114,7 +114,7 @@ async def load_latest_analysis_card_async(session_id: UUID) -> dict | None:
 
         from app.analyze import models as m
         from app.analyze import schemas as sc
-        from app.analyze.routers.cards import _card_has_meaningful_content
+        from app.analyze.services.card_store import card_has_meaningful_content
 
         with session_scope() as db:
             rows = db.exec(
@@ -123,7 +123,7 @@ async def load_latest_analysis_card_async(session_id: UUID) -> dict | None:
                 .order_by(m.AnalysisCard.created_at.desc())
             ).all()
             for row in rows:
-                if _card_has_meaningful_content(row):
+                if card_has_meaningful_content(row):
                     card = sc.CardOut.model_validate(row, from_attributes=True)
                     return jsonable_encoder(card, exclude_none=True)
         return None

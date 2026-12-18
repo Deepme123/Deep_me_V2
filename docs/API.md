@@ -212,71 +212,9 @@ WebSocket 연결 주소: `ws://localhost:8000/ws/emotion`
 
 ## 4. 분석카드 (`/analyze/api`)
 
-### `POST /analyze/api/sessions`
-
-분석 전용 세션을 생성합니다.
-
-**Request:**
-```json
-{ "source_session_id": "emotion_session_uuid" }
-```
-
----
-
-### `POST /analyze/api/sessions/{session_id}/cards/auto-from-session`
-
-저장된 EmotionStep transcript로 분석카드를 자동 생성합니다.  
-**현재 실제로 사용되는 핵심 엔드포인트입니다.**
-
-**Request:** body 없음 (session_id가 이미 DB에 저장된 transcript를 가리킴)
-
-**Response:**
-```json
-{
-  "card_id": "uuid",
-  "session_id": "uuid",
-  "summary": "오늘 직장에서 받은 압박감으로 인해...",
-  "core_emotions": ["불안", "무력감"],
-  "situation": "상사로부터 갑작스러운 질책을 받음",
-  "emotion": "불안과 수치심이 교차함",
-  "thoughts": "나는 능력이 없는 것 같다",
-  "physical_reactions": "가슴이 답답하고 두통",
-  "behaviors": "퇴근 후 아무것도 못 함",
-  "coping_actions": [...],
-  "risk_flag": false,
-  "risk_level": "LOW",
-  "tags": ["직장스트레스", "자존감"],
-  "insight": "..."
-}
-```
-
----
-
-### `POST /analyze/api/sessions/{session_id}/cards/auto`
-
-conversation_log를 직접 보내서 카드를 생성합니다 (DB transcript 불필요).
-
-**Request:**
-```json
-{
-  "conversation_log": [
-    {"role": "user", "content": "..."},
-    {"role": "assistant", "content": "..."}
-  ]
-}
-```
-
----
-
 ### `GET /analyze/api/sessions/{session_id}/cards`
 
 세션의 분석카드 목록을 조회합니다.
-
----
-
-### `GET /analyze/api/cards/{card_id}`
-
-분석카드 한 건을 조회합니다.
 
 ---
 
@@ -334,42 +272,7 @@ conversation_log를 직접 보내서 카드를 생성합니다 (DB transcript �
 
 ---
 
-## 6. 태스크 (`/tasks`)
-
-### `GET /tasks`
-
-**Headers:** `Authorization: Bearer {token}`
-
-사용자의 태스크 목록을 반환합니다.
-
----
-
-### `POST /tasks`
-
-태스크를 생성합니다.
-
-**Request:**
-```json
-{
-  "title": "오늘 저녁 10분 산책하기",
-  "description": "감정 환기를 위한 가벼운 산책"
-}
-```
-
----
-
-### `PUT /tasks/{task_id}`
-
-태스크 완료 상태를 업데이트합니다.
-
-**Request:**
-```json
-{ "is_completed": true }
-```
-
----
-
-## 7. 헬스체크 (`/health`)
+## 6. 헬스체크 (`/health`)
 
 | 엔드포인트 | 설명 |
 |------------|------|
@@ -380,7 +283,7 @@ conversation_log를 직접 보내서 카드를 생성합니다 (DB transcript �
 
 ---
 
-## 8. 프롬프트 관리 (`/prompts`)
+## 7. 프롬프트 관리 (`/prompts`)
 
 ### `GET /prompts/system`
 
@@ -397,7 +300,7 @@ conversation_log를 직접 보내서 카드를 생성합니다 (DB transcript �
 
 ---
 
-## 9. QA Demo UI
+## 8. QA Demo UI
 
 `GET /demo/emotion-analysis` — HTML 페이지 반환 (Vanilla JS WebSocket 테스트 UI)  
 
@@ -405,7 +308,7 @@ conversation_log를 직접 보내서 카드를 생성합니다 (DB transcript �
 
 ---
 
-## 10. 공통 에러 응답
+## 9. 공통 에러 응답
 
 ```json
 { "detail": "에러 메시지" }

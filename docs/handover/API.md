@@ -6,28 +6,6 @@
 
 ## 1. 인증 (`/auth`)
 
-### `GET /auth/login/google`
-
-Google OAuth 로그인 페이지로 리디렉트합니다. 웹 브라우저 기반 로그인 흐름.
-
----
-
-### `GET /auth/callback`
-
-Google OAuth 콜백 처리. `code`를 받아 AT/RT를 발급합니다.
-
-**Response:**
-```json
-{
-  "access_token": "JWT_액세스_토큰",
-  "token_type": "bearer",
-  "expires_in": 43200,
-  "user": { "user_id": "uuid", "name": "홍길동", "email": "user@gmail.com" }
-}
-```
-
----
-
 ### `POST /auth/google`
 
 Google ID 토큰으로 로그인합니다. 모바일/SPA 권장 방식. `aud`/`iss` 검증 후,
@@ -38,7 +16,15 @@ Google ID 토큰으로 로그인합니다. 모바일/SPA 권장 방식. `aud`/`i
 { "id_token": "Google_ID_토큰" }
 ```
 
-**Response:** `GET /auth/callback`과 동일한 형태.
+**Response:**
+```json
+{
+  "access_token": "JWT_액세스_토큰",
+  "token_type": "bearer",
+  "expires_in": 43200,
+  "user": { "user_id": "uuid", "name": "홍길동", "email": "user@gmail.com" }
+}
+```
 
 리프레시 토큰은 `Set-Cookie: __Host-deepme_rtok` 헤더로 전달됩니다.
 
@@ -91,7 +77,7 @@ Google Access 토큰으로 로그인합니다 (userinfo 엔드포인트 조회, 
 
 ## 2. 감정 대화 REST (`/emotion`)
 
-세션 생성·대화 턴 저장·AI 응답은 WebSocket(`/ws/emotion`, 아래 3장)이 맡습니다. 예전 REST 경로 `POST /emotion/sessions`, `GET·POST /emotion/steps`, `POST /emotion/steps/generate`는 쓰는 클라이언트가 없고 2026-06부터 동작하지 않아 삭제했습니다(#127).
+세션 생성·대화 턴 저장·AI 응답은 WebSocket(`/ws/emotion`, 아래 3장)이 맡습니다. 예전 REST 경로 `POST /emotion/sessions`, `GET·POST /emotion/steps`, `POST /emotion/steps/generate`는 쓰는 클라이언트가 없고 2026-06부터 동작하지 않아 삭제했습니다(#127). 진행 중 세션 조회(`GET /emotion/sessions/active`)·세션 단건 조회(`GET /emotion/sessions/{session_id}`)도 쓰는 곳이 없어 지웠습니다(#176) — 재연결은 WS 쿼리 `session_id`로 합니다.
 
 모든 엔드포인트는 `Authorization: Bearer {token}` 인증이 필요합니다. 단,
 환경변수 `EMOTION_NO_AUTH_WEB_TEST=true`로 설정된 경우에만 토큰 없이도
@@ -102,18 +88,6 @@ Google Access 토큰으로 로그인합니다 (userinfo 엔드포인트 조회, 
 서비스에서도 동작하지 않습니다(감정대화 웹테스트 페이지는 Google 로그인으로 토큰을 받습니다).
 웹소켓(`/ws/emotion`)도 같은 함수를 사용합니다.
 
-### `GET /emotion/sessions/active`
-
-현재 진행 중(`ended_at IS NULL`)인 세션 중 가장 최근 것을 대화 내역과 함께
-반환합니다. 없으면 `404`.
-
-**Response:**
-```json
-{ "session": { "session_id": "uuid", "...": "..." }, "steps": [ { "...": "..." } ] }
-```
-
----
-
 ### `GET /emotion/sessions`
 
 사용자의 세션 목록을 조회합니다. 사용자 발화가 하나도 없는 빈 세션, 그리고
@@ -122,12 +96,6 @@ Google Access 토큰으로 로그인합니다 (userinfo 엔드포인트 조회, 
 **Query:** `?limit=20&offset=0`
 
 **Response:** EmotionSession 배열 (started_at 내림차순)
-
----
-
-### `GET /emotion/sessions/{session_id}`
-
-세션 한 건을 조회합니다. 다른 유저 소유면 `404`.
 
 ---
 
@@ -334,99 +302,12 @@ Start Command나 `WEB_CONCURRENCY`로 워커를 늘리면 재연결이 다른 �
 ## 4. 분석카드 (`/analyze/api`)
 
 모든 엔드포인트는 `Authorization: Bearer {token}` 필요. 다른 유저 리소스 접근 시 403.
-
-### `POST /analyze/api/sessions`
-
-분석 전용 세션을 생성합니다.
-
----
-
-### `POST /analyze/api/sessions/{session_id}/cards/auto-from-session`
-
-저장된 EmotionStep transcript로 분석카드를 자동 생성합니다.
-**세션 종료 시 서버가 내부적으로 호출하는 핵심 함수와 동일 경로입니다**
-(WebSocket `[[CONFIRM_CLOSE]]` 감지 후 자동 호출됨).
-
-**Query:** `?regenerate=true` — 기존 카드가 있으면 삭제 후 재생성
-
-**Request:** body 없음 (또는 `{"title_hint": "선택적 힌트"}`)
-
-**Response:**
-```json
-{
-  "card_id": "uuid",
-  "session_id": "uuid",
-  "summary": "오늘 직장에서 받은 압박감으로 인해...",
-  "core_emotions": [{"emotion": "불안", "quote": "...", "reasoning": "..."}],
-  "situation": "상사로부터 갑작스러운 질책을 받음",
-  "situation_steps": [...],
-  "physical_reactions": [...],
-  "behavior_patterns": [...],
-  "coping_actions": [...],
-  "tags": ["직장스트레스", "자존감"],
-  "insight": "...",
-  "risk_flag": false,
-  "risk_level": "LOW",
-  "exportable": true,
-  "created_at": "2026-01-01T00:00:00"
-}
-```
-
-내용이 비어있는 카드가 생성되면(LLM 실패 등) `502`를 반환합니다.
-
----
-
-### `POST /analyze/api/sessions/{session_id}/cards/auto`
-
-conversation_log를 직접 보내서 카드를 생성합니다 (DB transcript 불필요).
-
-**Query:** `?regenerate=true`
-
-**Request:**
-```json
-{
-  "conversation_log": [
-    {"role": "user", "speaker": "USER", "text": "..."},
-    {"role": "assistant", "speaker": "NOA", "text": "..."}
-  ],
-  "title_hint": "선택적 힌트"
-}
-```
-
----
-
-### `POST /analyze/api/sessions/{session_id}/cards`
-
-카드를 수동으로 생성합니다 (내부/테스트용). 내용이 비어있으면 `400`.
-
----
+카드는 세션이 끝나면 감정대화 WebSocket이 만들어 `analysis_card_ready`로 보냅니다(`app/analyze/services/card_store.py`). 카드 생성 REST 경로와 단건 조회는 쓰는 곳이 없어 지웠습니다(#176).
 
 ### `GET /analyze/api/sessions/{session_id}/cards`
 
 세션의 분석카드 목록을 조회합니다 (created_at 내림차순). 내용이 비어있는
 카드는 필터링되어 응답에 포함되지 않습니다.
-
----
-
-### `GET /analyze/api/cards/{card_id}`
-
-분석카드 한 건을 조회합니다. 내용이 비어있으면 `404`.
-
----
-
-### `GET /analyze/api/summaries`
-
-로그인 사용자의 전체 요약(카드) 목록을 조회합니다.
-
-**Query:** `?limit=20&offset=0`
-
----
-
-### `GET /analyze/api/sessions/{session_id}/summaries`
-
-특정 세션의 요약 목록을 조회합니다.
-
-**Query:** `?limit=20&offset=0`
 
 ---
 
@@ -454,28 +335,7 @@ conversation_log를 직접 보내서 카드를 생성합니다 (DB transcript �
 
 ## 5. 욕구 분석 (`/desire/need-cards`)
 
-모든 엔드포인트(목록 제외)는 `Authorization: Bearer {token}` 필요.
-
-### `GET /desire/need-cards/list`
-
-8가지 욕구 전체 목록과 메타데이터를 반환합니다 (인증 불필요).
-
-**Response:**
-```json
-{
-  "needs": [
-    {
-      "code": "Meaning",
-      "label_ko": "의미",
-      "label_en": "Meaning",
-      "description": "행동과 노력이 가치 있고 의미 있다고 느끼고 싶음.",
-      "icon": "meaning"
-    }
-  ]
-}
-```
-
----
+모든 엔드포인트는 `Authorization: Bearer {token}` 필요.
 
 ### `POST /desire/need-cards/analyze`
 
@@ -586,86 +446,7 @@ UI 렌더링 메타데이터 + 개인화 서술(reflection_message)을 반환합
 
 ---
 
-## 6. 태스크 (`/tasks`)
-
-모든 엔드포인트는 `Authorization: Bearer {token}` 필요.
-
-### `GET /tasks`
-
-사용자의 태스크 목록을 반환합니다.
-
----
-
-### `POST /tasks`
-
-태스크를 생성합니다.
-
-**Request:**
-```json
-{
-  "title": "오늘 저녁 10분 산책하기",
-  "description": "감정 환기를 위한 가벼운 산책"
-}
-```
-
----
-
-### `GET /tasks/{task_id}`
-
-태스크 한 건을 조회합니다.
-
----
-
-### `PATCH /tasks/{task_id}`
-
-태스크 제목/설명을 수정합니다.
-
-**Request:**
-```json
-{ "title": "수정된 제목", "description": "수정된 설명" }
-```
-
----
-
-### `PATCH /tasks/{task_id}/complete`
-
-태스크를 완료 처리합니다. `is_completed = true`, `completed_at` 기록.
-
----
-
-### `DELETE /tasks/{task_id}`
-
-태스크를 삭제합니다.
-
-**Response:** `{ "ok": true }`
-
----
-
-### `POST /tasks/gpt`
-
-LLM이 일반 프롬프트 기반으로 태스크를 추천·생성합니다.
-
----
-
-### `POST /tasks/gpt/by-session`
-
-특정 세션의 대화 내용을 기반으로 LLM이 태스크를 추천·생성합니다.
-
-**Request:**
-```json
-{
-  "session_id": "uuid",
-  "n": 3,
-  "recent_steps_limit": 20,
-  "max_history_chars": 3000
-}
-```
-
-**Response:** 생성된 Task 배열
-
----
-
-## 7. 헬스체크 (`/health`)
+## 6. 헬스체크 (`/health`)
 
 | 엔드포인트 | 설명 |
 |------------|------|
@@ -676,26 +457,26 @@ LLM이 일반 프롬프트 기반으로 태스크를 추천·생성합니다.
 
 ---
 
-## 8. GitHub 배포 웹훅 (`/webhook/github`)
+## 7. GitHub 배포 웹훅 (`/webhook/github`)
 
 ### `POST /webhook/github`
 
 GitHub push/PR merge 이벤트를 받아 Render 배포를 트리거하고 Discord로 결과를
-알립니다. `main` push → 운영(PROD) 배포, `develop` push → 테스트(TEST) 배포(둘 다 문서만 바꾼 push는 배포하지 않음, `DEPLOYMENT.md` 참조),
-`main`으로 merge된 PR → 운영 채널로 커밋 기록 파일 전송. `GITHUB_WEBHOOK_SECRET`이
-설정된 경우 `X-Hub-Signature-256` HMAC 서명 검증을 통과해야 처리됩니다. 자세한
+알립니다. `main` push → 운영(PROD) 배포(문서만 바꾼 push는 배포하지 않음, `DEPLOYMENT.md` 참조. `develop`은 Oracle 워크플로가 배포, #155),
+`main`으로 merge된 PR → 운영 채널로 커밋 기록 파일 전송. `X-Hub-Signature-256` HMAC 서명이
+`GITHUB_WEBHOOK_SECRET`으로 맞아야 처리하고, 아니면(값이 없는 서버 포함) 401로 거부합니다(`ping` 제외). 자세한
 환경변수는 `DEPLOYMENT.md` 참조.
 
 ---
 
-## 9. 프롬프트 연구 API (`/prompts`, 테스트 런타임 전용)
+## 8. 프롬프트 연구 API (`/prompts`, 테스트 런타임 전용)
 
 감정대화 시스템 프롬프트(`system`)와 태스크 추천 프롬프트(`task`)를 조회·수정합니다
 (`app/backend/routers/prompts.py`). **인증이 없으므로** 테스트 런타임
 (Render 테스트 서비스 `Deep_me_test_server`/`srv-d9j0musm0tmc73a7ntv0` 또는
 `APP_ENV=development/local`, `app/backend/core/runtime_env.py`)에서만
 동작하고, 그 외(운영 서버 포함)에서는 모든 경로가 `404`입니다. 저장한 프롬프트는
-`promptrevision` 테이블에 이력으로 쌓이고 저장 즉시 다음 대화부터 적용되며,
+`promptrevision` 테이블에 이력으로 쌓이고(조회 API는 없음, #176) 저장 즉시 다음 대화부터 적용되며,
 재배포 후에도 유지됩니다. 운영 서버는 저장값을 읽지 않고 항상 파일 프롬프트를 씁니다.
 
 | 엔드포인트 | 설명 |
@@ -703,7 +484,6 @@ GitHub push/PR merge 이벤트를 받아 Render 배포를 트리거하고 Discor
 | `GET /prompts/{system\|task\|judge}` | 현재 적용 중인 프롬프트 |
 | `PUT /prompts/{system\|task\|judge}` | 프롬프트 저장 (body `{ "content": "..." }`, 앞뒤 공백 제거, 최대 50KB, 20/min) |
 | `DELETE /prompts/{system\|task\|judge}` | 파일 기본값(`resources/*.txt`)으로 초기화 (이력에 남음, 20/min) |
-| `GET /prompts/{system\|task\|judge}/history?limit=50` | 저장 이력 최신순 (`limit` 1~200) |
 
 **Response (GET/PUT/DELETE):**
 ```json
@@ -717,13 +497,11 @@ GitHub push/PR merge 이벤트를 받아 Render 배포를 트리거하고 Discor
 ```
 `source`는 `db`(저장된 프롬프트) 또는 `file`(파일 기본값)입니다.
 
-**Response (history):** `[{ "revision_id": 3, "content": "..." | null, "sha256": "hex" | null, "created_at": "...", "is_reset": false }]`
-
 **에러:** `400 content_empty`, `400 content_too_large`, `422`(알 수 없는 프롬프트 타입)
 
 ---
 
-## 10. 공통 에러 응답
+## 9. 공통 에러 응답
 
 ```json
 { "detail": "에러 메시지" }

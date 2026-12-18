@@ -20,7 +20,6 @@ from app.desire.schemas.need_card import (
     NeedCardHistoryResponse,
     NeedCardRequest,
     NeedCardResponse,
-    NeedListResponse,
     NeedSelectionRequest,
     NeedSelectionResponse,
 )
@@ -51,11 +50,6 @@ def _resolve_need_card_result(
         if result is not None:
             return result
     return get_last_need_card_result_by_user(db, user_id)
-
-
-@router.get("/list")
-async def list_needs() -> NeedListResponse:
-    return NeedListResponse.all()
 
 
 @router.post("/analyze")

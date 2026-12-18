@@ -674,8 +674,8 @@ class _EmotionWSHandler:
             await self.guard_send({"type": "error", "message": stream_failed_reason, "turn_dropped": True})
             return False
 
-        # [[CONFIRM_CLOSE]]는 STEP 12(마무리)에서만 유효.
-        # 너무 이른 단계에서 감지되면 LLM 오발생으로 판단해 세션 종료를 억제한다.
+        # [[CONFIRM_CLOSE]]가 이른 턴(MIN_CLOSE_ORDER 미만)에 오면, 흐름이 종료를 지시하지 않은 한
+        # LLM 오발생으로 판단해 세션 종료를 억제한다.
         if end_by_token and user_order < CFG.MIN_CLOSE_ORDER and not close_ordered:
             logger.warning(
                 "WS [[CONFIRM_CLOSE]] suppressed at early turn | user_order=%s min=%s",

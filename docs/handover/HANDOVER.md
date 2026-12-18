@@ -42,7 +42,7 @@ Deploy    : Render (Web Service + PostgreSQL), GitHub 웹훅 기반 자동배포
 Deep_me_V2/
 ├── app/                  # Python 백엔드 (FastAPI)
 │   ├── main.py           # FastAPI 앱 본체 + analyze/desire 라우터 include
-│   ├── backend/          # 인증, 감정대화 WebSocket/REST, 태스크 API
+│   ├── backend/          # 인증, 감정대화 WebSocket/REST
 │   ├── analyze/          # 분석카드/만족도 생성 라우터·서비스
 │   ├── desire/            # 욕구/필요 분석 라우터·서비스
 │   ├── core/               # LLM 추상화, 공통 설정
@@ -79,7 +79,7 @@ pip install -r requirements.txt
 # 2. 환경변수 설정
 cp .env.example .env
 # .env 파일에서 OPENAI_API_KEY, DATABASE_URL, JWT_SECRET_KEY, JWT_REFRESH_SECRET,
-# GOOGLE_CLIENT_ID/SECRET 등 필수 값 입력 (DEPLOYMENT.md 2장 참조)
+# GOOGLE_CLIENT_ID 등 필수 값 입력 (DEPLOYMENT.md 2장 참조)
 
 # 3. DB 마이그레이션
 alembic upgrade head
@@ -99,7 +99,7 @@ uvicorn app.main:app --reload
 
 ## 7. 인수인계 체크리스트
 
-- [ ] `.env` 파일의 운영 환경 키 전달 받기 (OPENAI_API_KEY, DATABASE_URL, JWT_SECRET_KEY, GOOGLE_CLIENT_ID/SECRET 등)
+- [ ] `.env` 파일의 운영 환경 키 전달 받기 (OPENAI_API_KEY, DATABASE_URL, JWT_SECRET_KEY, GOOGLE_CLIENT_ID 등)
 - [ ] Render 대시보드 계정 접근 권한 확인 (운영 `deep-me-v2`, 테스트 `deep-me-v2-test` 두 서비스)
 - [ ] PostgreSQL DB 접속 정보 및 현재 마이그레이션 상태 확인 (`alembic current`)
 - [ ] 현재 운영 중인 LLM 모델 및 비용 현황 확인

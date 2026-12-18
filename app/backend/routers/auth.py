@@ -5,12 +5,10 @@ import logging
 import os
 from typing import Optional, Annotated
 from uuid import UUID
-from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response, Request, status
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
@@ -39,8 +37,6 @@ auth_router = APIRouter()
 # ──────────────────────────────────────────────────────────────────────────────
 # 환경변수 & 상수
 # ──────────────────────────────────────────────────────────────────────────────
-REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8000/auth/callback")
-
 # AT를 쿠키로도 내려줄지(웹 혼용 환경에서만 권장; 기본 False)
 AUTH_SET_COOKIE_ON_POST = os.getenv("AUTH_SET_COOKIE_ON_POST", "false").lower() == "true"
 # 쿠키 secure 플래그는 리프레시 토큰 쿠키와 동일한 SECURE_COOKIE(app.backend.core.tokens)를
@@ -51,8 +47,6 @@ AUTH_SET_COOKIE_ON_POST = os.getenv("AUTH_SET_COOKIE_ON_POST", "false").lower() 
 COOKIE_MAX_AGE = 60 * ACCESS_MIN
 
 # 구글 엔드포인트
-GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
-GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
 GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo"
 
@@ -69,14 +63,6 @@ def _get_google_client_id() -> str:
         raise _google_not_configured()
     return client_id
 
-
-def _get_google_oauth_config() -> tuple[str, str]:
-    """웹 OAuth 리디렉트 흐름(코드 교환)용. 시크릿이 필요한 곳만 이걸 쓴다."""
-    client_id = _get_google_client_id()
-    client_secret = os.getenv("GOOGLE_CLIENT_SECRET")
-    if not client_secret:
-        raise _google_not_configured()
-    return client_id, client_secret
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Pydantic 모델
@@ -272,63 +258,7 @@ def issue_tokens_for_user(
     }
 
 # ──────────────────────────────────────────────────────────────────────────────
-# 1) 리디렉트 기반 (웹)
-# ──────────────────────────────────────────────────────────────────────────────
-@auth_router.get("/auth/login/google", tags=["auth"])
-def login_via_google():
-    google_client_id, _google_client_secret = _get_google_oauth_config()
-    params = {
-        "client_id": google_client_id,
-        "redirect_uri": REDIRECT_URI,
-        "response_type": "code",
-        "scope": "openid email profile",
-    }
-    return RedirectResponse(url=f"{GOOGLE_AUTH_URL}?{urlencode(params)}")
-
-@auth_router.get("/auth/callback", response_model=AuthTokenModel, tags=["auth"])
-async def google_auth_callback(
-    code: str,
-    request: Request,
-    response: Response,
-    db: Annotated[Session, Depends(get_session)],
-):
-    # code → access_token 교환
-    google_client_id, google_client_secret = _get_google_oauth_config()
-    async with httpx.AsyncClient() as http:
-        token_res = await http.post(
-            GOOGLE_TOKEN_URL,
-            data={
-                "code": code,
-                "client_id": google_client_id,
-                "client_secret": google_client_secret,
-                "redirect_uri": REDIRECT_URI,
-                "grant_type": "authorization_code",
-            },
-            timeout=10.0,
-        )
-        if token_res.status_code != 200:
-            raise HTTPException(status_code=400, detail="토큰 요청 실패")
-        token_json = token_res.json()
-
-        g_access_token = token_json.get("access_token")
-        if not g_access_token:
-            raise HTTPException(status_code=400, detail="access_token 누락됨")
-
-        # userinfo 조회
-        email, name = await _fetch_userinfo_with_access_token(http, g_access_token)
-
-    return await run_in_threadpool(
-        _complete_login,
-        db,
-        email=email,
-        name=name,
-        response=response,
-        user_agent=request.headers.get("user-agent"),
-        ip=request.client.host if request.client else None,
-    )
-
-# ──────────────────────────────────────────────────────────────────────────────
-# 2) POST 기반 (모바일/SPA 권장: id_token)
+# POST 기반 (모바일/SPA 권장: id_token)
 # ──────────────────────────────────────────────────────────────────────────────
 @auth_router.post("/auth/google", response_model=AuthTokenModel, tags=["auth"])
 async def auth_with_google(

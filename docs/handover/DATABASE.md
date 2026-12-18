@@ -20,7 +20,7 @@
 | `emotionstep` | 대화 transcript (개별 발화 단위) |
 | `analysiscard` | 세션 종료 후 생성되는 분석카드 (구 `emotioncard`, 마이그레이션 0008에서 rename) |
 | `satisfactionrating` | 세션별 만족도 평가 (세션당 1건) |
-| `task` | 감정 세션 이후 추천된 실천 과제 |
+| `task` | 감정대화 중 WS 태스크 추천이 저장한 실천 과제(읽는 REST API는 없음, #176) |
 | `refreshtoken` | JWT 리프레시 토큰 (rotation + 재사용 감지) |
 | `need_card_result` | 욕구 분석 실행 단위 (session_id 연결) |
 | `need_card_score` | 욕구 분석 8개 점수 행 (result_id 연결) |

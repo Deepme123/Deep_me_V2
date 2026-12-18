@@ -81,21 +81,6 @@ def _normalize_task_drafts(payload: object, *, limit: int | None = None) -> list
     return drafts
 
 
-def recommend_task_drafts_from_prompt(
-    *,
-    user_prompt: str = "지금 나에게 추천해줘.",
-) -> list[TaskDraft]:
-    provider = get_task_provider()
-    payload = provider.generate_json(
-        messages=[
-            LLMMessage(role="system", content=f"{get_task_prompt().strip()}\n\n{_JSON_POLICY}"),
-            LLMMessage(role="user", content=user_prompt),
-        ],
-        schema=_TASK_LIST_SCHEMA,
-    )
-    return _normalize_task_drafts(payload)
-
-
 def recommend_task_drafts_from_session_context(
     *,
     context: TaskRecommendationContext,

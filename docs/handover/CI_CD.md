@@ -14,7 +14,7 @@ Oracle 배포는 CI를 통과한 커밋만 배포합니다. Render 운영 배포
 |-----|------|
 | `lint` | `ruff check .`(ruff 0.17.6 고정, 규칙은 `pyproject.toml`) |
 | `test` | `pip install -r requirements.txt` → `pytest tests/ -v` |
-| `migrations` | Postgres 16 서비스 컨테이너 기동 → `alembic upgrade head` → `alembic check`(모델 ↔ 마이그레이션 드리프트 검사) |
+| `migrations` | Postgres 16 서비스 컨테이너 기동(이미지는 Docker Hub 대신 AWS 공개 저장소 `public.ecr.aws/docker/library/postgres:16`, #171) → `alembic upgrade head` → `alembic check`(모델 ↔ 마이그레이션 드리프트 검사) |
 | `health-cron` | `node --test workers/health-cron/test/index.test.mjs`(운영 서버 외부 감시 Worker) |
 
 `lint`는 오류 규칙(E4·E7·E9·F)과 FastAPI 권장 패턴(`FAST`: 의존성은 `Annotated`로), async 안의 블로킹 호출(`ASYNC`),
@@ -89,7 +89,7 @@ pull_request 이벤트는 배포와 무관하게 "무엇이 merge됐는지" 기�
 
 | 변수 | 용도 |
 |------|------|
-| `GITHUB_WEBHOOK_SECRET` | 웹훅 서명 검증. 미설정 시 서명 검증을 통째로 건너뜀(로컬/테스트 편의용 — 운영에서는 반드시 설정) |
+| `GITHUB_WEBHOOK_SECRET` | 웹훅 서명 검증. 서명이 맞지 않거나 이 값이 없으면 응답 전에 401로 거부한다(#168). 웹훅을 받는 서버(Render 운영)에만 둔다 |
 | `RENDER_DEPLOY_HOOK_URL_PROD` | Render Deploy Hook URL. 미설정 시 배포가 트리거되지 않고 실패 알림만 감 |
 | `RENDER_API_KEY_PROD`, `RENDER_SERVICE_ID_PROD` | 배포 상태 폴링용 (선택 — 없으면 트리거 성공만 확인) |
 | `DISCORD_WEBHOOK_URL_PROD` | 배포/PR 알림을 받을 채널. `DISCORD_ERROR_WEBHOOK_URL`(에러 로그용)과는 별개. 테스트 서버 배포 알림은 Actions Secret `DISCORD_WEBHOOK_URL_TEST`(아래) |
@@ -97,7 +97,7 @@ pull_request 이벤트는 배포와 무관하게 "무엇이 merge됐는지" 기�
 ### Oracle 테스트 서버 (`.github/workflows/deploy-test.yml`)
 
 테스트 서버를 Oracle Cloud VM(`https://api-test.deepme.site`)으로 옮기면서, `develop` 배포는 GitHub Actions가 맡습니다.
-`develop` push(문서만 바꾼 push 제외)와 수동 실행 때 배포할 커밋(push는 그 커밋, 수동 실행은 그 시점의 `develop`)으로 먼저 `ci.yml`(테스트·마이그레이션 검사)을 돌리고,
+`develop` push(문서만 바꾼 push 제외 — `docs/` 아래와 모든 폴더의 `.md`, 운영 `deploy-prod.yml`도 같음, #173)와 수동 실행 때 배포할 커밋(push는 그 커밋, 수동 실행은 그 시점의 `develop`)으로 먼저 `ci.yml`(테스트·마이그레이션 검사)을 돌리고,
 통과하면 SSH로 VM에 들어가 그 커밋을 인자로 `deploy/oracle-test/deploy.sh`를 실행합니다. VM은 그 커밋이 `develop`에 있는지 확인하고
 정확히 그 커밋을 배포하므로, CI가 도는 사이 `develop`이 앞서 나가도 검사 안 된 커밋은 나가지 않습니다. CI가 실패하면 배포하지 않고 Discord에 실패로 알립니다:
 지정한 커밋으로 코드 갱신 → `pip install` → `alembic upgrade head` → `systemctl restart deepme-test` → `/health/db` 확인.

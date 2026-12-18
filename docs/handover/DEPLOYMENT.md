@@ -77,12 +77,10 @@ REFRESH_TOKEN_EXPIRE_DAYS=21
 REFRESH_COOKIE_NAME=__Host-deepme_rtok
 SECURE_COOKIE=true                            # 리프레시 토큰 쿠키. HTTPS에서 true, HTTP 로컬에서 false
 
-# Google OAuth. 앱·웹이 쓰는 POST /auth/google/access는 둘 다 쓰지 않는다.
-# CLIENT_ID: ID 토큰 로그인(POST /auth/google)의 aud 확인과 웹 리디렉트 흐름 — 없으면 두 경로가 503
-# CLIENT_SECRET: 웹 리디렉트 흐름의 코드 교환(GET /auth/callback)에만 쓰임 — 없으면 리디렉트 흐름 두 경로(/auth/login/google, /auth/callback)가 503
+# Google OAuth. 앱·웹이 쓰는 POST /auth/google/access는 쓰지 않는다.
+# CLIENT_ID: ID 토큰 로그인(POST /auth/google)의 aud 확인 — 없으면 이 경로가 503.
+# 서버 웹 리디렉트 흐름(/auth/login/google·/auth/callback)과 GOOGLE_CLIENT_SECRET·GOOGLE_REDIRECT_URI는 #176에서 지웠다
 GOOGLE_CLIENT_ID=
-GOOGLE_CLIENT_SECRET=
-GOOGLE_REDIRECT_URI=http://localhost:8000/auth/callback   # GET /auth/callback 리디렉트 대상
 
 # 웹 HttpOnly 쿠키 세션 스위치(기본 비활성, #144). 켜면 로그인·갱신 응답에 access_token 쿠키
 # (HttpOnly·Secure·SameSite=Lax, 수명은 토큰 만료와 같음)를 내리고, /auth/google/access에 cookie_session:true를
@@ -164,7 +162,7 @@ push의 모든 커밋이 문서(`docs/` 아래, 저장소 루트의 `*.md`)만 �
 Render 대시보드의 자체 Auto-Deploy가 켜져 있으면 이 판단과 상관없이 Render가 배포하므로, 이 웹훅만 배포 경로여야 한다.
 
 ```env
-GITHUB_WEBHOOK_SECRET=              # /webhook/github 서명(HMAC) 검증용
+GITHUB_WEBHOOK_SECRET=              # /webhook/github 서명(HMAC) 검증용. 없으면 웹훅 요청을 모두 거부(#168)
 
 RENDER_DEPLOY_HOOK_URL_PROD=        # 운영(deep-me-v2) Deploy Hook URL
 RENDER_API_KEY_PROD=                # 운영 배포 상태 폴링용 API 키

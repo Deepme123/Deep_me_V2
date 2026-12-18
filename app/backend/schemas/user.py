@@ -2,8 +2,7 @@ from typing import List
 
 from pydantic import BaseModel, Field, field_validator
 
-# 탈퇴 사유 코드의 유효 범위. routers/deletion_feedback.py의 집계 API도
-# 이 상수를 공유한다 — 범위를 바꿀 때 양쪽이 따로 어긋나지 않도록.
+# 탈퇴 사유 코드의 유효 범위. 번호와 문구의 대응은 앱(AccountDeleteReason)에만 있다.
 VALID_REASON_CODES = range(1, 6)
 
 
