@@ -6,7 +6,7 @@
 출처: #118·#144·#130·#159 이슈, `deploy/oracle-prod/README.md`, `docs/handover/CI_CD.md`, 서버·앱 코드의 Render 의존(2026-12-17 grep),
 Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, VM의 DB 권한 조회. 새로 알게 된 항목은 여기에 더한다.
 
-## 지금 상태 (2026-12-17)
+## 지금 상태 (2026-12-18)
 
 | 항목 | 상태 |
 |---|---|
@@ -19,24 +19,24 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
 
 ## 0. 먼저 정할 것
 
-- [ ] **구버전 앱 처리(가장 중요).** 스토어 앱은 Render 주소가 박혀 있다(`ApiConfig.prodHost`). 전환 뒤에도 업데이트하지 않은 사용자는 Render를 부른다.
-  Render가 자기 DB로 계속 쓰기를 받으면 **두 DB가 갈라진다**(같은 사용자의 대화가 양쪽에 나뉨). 아래 중 하나를 고른다.
-  - 강제 업데이트: 앱에 최소 버전 검사를 먼저 만들어 배포해 둬야 효과가 있다(지금은 없음)
-  - Render를 Oracle로 전달: Render 서비스를 Oracle로 넘기는 프록시로 바꾼다(WebSocket 포함 검증 필요). 외부 감시는 Oracle만 보므로 전달 경로 감시를 따로 둔다
-  - Render를 쓰기 불가로: 전환 시각에 Render를 내리거나 점검 응답만 준다. 구버전 앱은 일반 오류만 보이므로 안내 채널(아래)이 필요하다
-- [ ] **사용자 안내 채널.** 점검 공지·업데이트 안내·방침 개정 "서비스 내 고지"를 어디로 할지(앱에 공지 수단이 없다: 스토어 설명, SNS, 웹 첫 화면 등)
-- [ ] 전환 일시와 점검 시간(쓰기 중단 구간). 방침 고지(시행 최소 7일 전, #118)와 Play 심사 시간을 거꾸로 세어 일정을 잡는다
-- [ ] Render 종료 기준: 구버전 사용자가 "빠졌다"고 볼 지표(Render 요청 로그 수, GA4 `app_version` 분포 등)와 기준값
+- [x] **구버전 앱은 대응하지 않는다**(2026-12-18 결정, 사용자가 적음). 스토어 앱은 Render 주소가 박혀 있어(`ApiConfig.prodHost`) 업데이트하지 않은 앱은
+  2번 4단계에서 Render 쓰기를 막은 뒤로 오류가 난다. 강제 업데이트·Render 전달은 만들지 않는다
+- [x] **사용자 고지는 하지 않는다**(2026-12-18 결정, 사용자가 적음): 점검·업데이트 안내와 개인정보처리방침 개정 고지 모두. 점검 공지 단계(2번 2·13단계)는 건너뛴다
+- [ ] **Render 쓰기 중단 방식**(2번 4단계): Render 대시보드에서 서비스 Suspend 등. 이 방식에 따라 2번 10단계(Render 알림 끄기)가 필요한지와 5번 되돌리기(쓰기 다시 열기) 절차가 정해진다
+- [ ] 전환 일시와 점검 시간(쓰기 중단 구간). Play 심사 시간을 거꾸로 세어 일정을 잡는다
+- [x] Render 종료 기준: 구버전 앱을 대응하지 않으므로 사용자 지표는 보지 않는다. 되돌리기 판단(5번)이 끝나면 정리(4번)한다
 - [x] 웹 쿠키 세션(#144)은 전환 당일, 스모크 테스트 뒤 별도 단계로 켠다(2026-12-17 결정, 2번 11단계). 쿠키는 웹·서버가 같은 사이트일 때만 붙어 전환 전에는 켤 수 없다
-- [ ] Discord 지표 명령(`/discord/interactions`)을 운영 서버로 옮길지. 지금은 Oracle 테스트 서버에만 켜져 있다(`DISCORD_APP_PUBLIC_KEY`).
-  Discord 앱의 Interactions Endpoint URL은 하나뿐이라 옮기면 테스트 서버 명령은 끊긴다
+- [x] Discord 지표 명령(`/discord/interactions`)은 Oracle 운영으로 옮긴다(2026-12-18 결정). 운영 `prod.env`에 `DISCORD_APP_PUBLIC_KEY`·`DISCORD_ALLOWED_GUILD_IDS`를 넣었다(2026-12-18)
+- [x] Discord 포털 **General Information → Interactions Endpoint URL**을 `https://api.deepme.site/discord/interactions`로 저장(2026-12-18, 운영 로그에 Discord 서명 시험 요청 200·401 확인).
+  이때부터 테스트 서버 명령은 끊겼고, 전환 전까지는 Oracle DB가 12-15 복사본이라 지표도 그 시점 숫자다
+- [ ] Discord에서 지표 명령을 실행해 응답 맨 앞이 운영 서버로 나오는지 확인(`docs/handover/DISCORD_METRICS.md`)
 - [x] 서버 웹 OAuth 흐름(`/auth/login/google`·`/auth/callback`): 쓰는 곳이 없어 지웠다(#176). 운영 `prod.env`의 `GOOGLE_CLIENT_SECRET`·`GOOGLE_REDIRECT_URI`는 읽는 코드가 없다
 - [ ] 개인정보 처리 위치: 실제 사용자 데이터는 2026-12-15부터 Oracle 도쿄(운영 VM 복사본·일일 백업·버킷 `render/` 백업)에도 있다. 방침 기재 시점 판단(법적 판단은 미확인)
 
 ## 1. 전환 전 준비
 
-### 법·고지
-- [ ] 개인정보처리방침 개정·고지: 제5조 위탁·국외 이전(Render 미국 → Oracle 일본, 병행 기간엔 둘 다), 제8조 "개인정보가 저장된 시스템". 시행 최소 7일 전 고지
+### 법
+- [ ] 개인정보처리방침 개정: 제5조 위탁·국외 이전(Render 미국 → Oracle 일본, 병행 기간엔 둘 다), 제8조 "개인정보가 저장된 시스템". 별도 고지는 하지 않는다(0번)
 
 ### 앱 (Deepme123/DeepMe-frontend)
 - [ ] `lib/core/config/api_config.dart`의 `prodHost`를 `api.deepme.site`로. **이 값은 주소만이 아니다** — GA4 수집 여부(`analytics_collection.dart`의 `serverHost == ApiConfig.prodHost`)와
@@ -50,7 +50,7 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
   확인: Play Console 게시 개요에서 "검토 완료, 게시 대기" 상태. 관리형 게시를 켜 두면 이후 릴리스·등록정보 변경도 수동 게시가 필요하므로 전환 뒤 끌지 정한다
 - [ ] 정식 웹은 전환 당일 `fastlane web_release`(`prodHost` 바뀐 빌드)
 - [ ] **쿠키 세션 준비(#144)**: 정식 웹 배포 스크립트(`scripts/web/deploy_release.sh`)가 `--dart-define=WEB_COOKIE_AUTH=true`를 넣을 수 있게 한다(지금은 없음. 2번 9단계는 플래그 없이, 11단계에서 플래그를 넣어 다시 배포)
-- [ ] **쿠키 수명 결정(#144)**: 지금은 access token 수명과 같아 운영 500일이고 Chrome은 쿠키 만료를 400일로 줄인다. 400일 뒤에는 앱이 로그인 상태로 보지만 쿠키가 없어 첫 401에서 재로그인한다. 그대로 둘지 정한다
+- [x] **쿠키 수명(#144)**: Chrome이 쿠키 만료를 400일로 줄이므로 토큰 수명 전체를 400일로 맞춘다(2026-12-18 결정). Oracle `prod.env` `ACCESS_TOKEN_EXPIRE_MINUTES=576000`(Render는 720000=500일 그대로). 쿠키·`expires_in`·JWT 만료가 같은 값에서 나온다(`tokens.ACCESS_MIN`)
 
 ### 서버 코드·설정
 - [ ] **GitHub 웹훅(`/webhook/github`)은 전환 뒤 제거한다**(2026-12-17 결정). 지금 GitHub 레포 웹훅은 Render 운영을 가리키고, Render 운영의 유일한 배포 경로다
@@ -64,7 +64,8 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
 - [ ] `render.yaml`과 `runtime_env.py`의 Render 서비스 ID·이름은 Render 종료 뒤 정리(4번)
 
 ### 운영 VM
-- [ ] 무중단 배포(블루그린)를 할지. 안 하면 배포 때마다 재시작 수 초 동안 끊긴다
+- [x] 무중단 배포(블루그린)는 전환 뒤로 미룬다(2026-12-18). 재시작은 약 1.8초(2026-12-18 운영 VM 실측: 중지 → `Application startup complete`)이고,
+  앱·웹의 WebSocket 재연결은 500ms 간격 최대 3회라 배포 순간 대화 중인 사용자는 연결 오류를 볼 수 있다. 하게 되면 운영 VM만(테스트 서버는 재시작 방식 유지)
 - [ ] **최종 복원 리허설**: 2번 1단계(배포 동결), 5단계(복원)와 그 확인, 7단계(기동), 12단계(동결 해제)를 지금 복사본으로 한 번 돌려 걸리는 시간과 권한을 확인한다(4단계 Render 쓰기 중단은 하지 않는다).
   이때 5단계의 실제 명령(Render 접속 정보를 root로 읽어 `pg_dump`하는 부분 포함)을 확정해 이 문서에 넣는다.
   리허설 7단계(기동) 전에 Oracle `prod.env`에서 `DISCORD_DELETION_WEBHOOK_URL`을 뺀다 — 복원하면 Render의 탈퇴 예약이 들어와, Render가 운영인 동안 같은 탈퇴 완료 알림이 두 번 간다. 2번 6단계에서 다시 넣는다
@@ -78,11 +79,11 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
 예상 알림: 5~7단계(서비스 중지~기동) 동안 외부 감시가 "서버 응답 없음"(3분 연속 실패)과 "복구"를 보낸다.
 
 1. [ ] **배포 동결**: `main` 머지를 멈추고 `gh workflow disable deploy-prod.yml`(Oracle 자동 배포가 복원 중에 서비스를 켜고 마이그레이션을 돌리지 않게). Render의 웹훅 배포도 이 시간대엔 일어나지 않게 한다
-2. [ ] 점검 공지(0번에서 정한 채널)
+2. [ ] (점검 공지 없음 — 0번 결정)
 3. [ ] **env 재확인**(Render 대시보드 ↔ Oracle `prod.env`, 2026-12-15 이후 바뀐 값): `JWT_SECRET_KEY`·`JWT_REFRESH_SECRET`·`JWT_ALGORITHM`(다르면 전원 로그아웃, 모바일은 refresh 없음),
-   `ACCESS_TOKEN_EXPIRE_MINUTES`(빠지면 코드 기본 120분), `GOOGLE_CLIENT_ID`, LLM 키·모델.
+   `ACCESS_TOKEN_EXPIRE_MINUTES`(빠지면 코드 기본 120분. Oracle은 400일로 일부러 다르다 — 1번 쿠키 수명), `GOOGLE_CLIENT_ID`, LLM 키·모델.
    확인: Render가 발급한 실제 토큰으로 `GET https://api.deepme.site/me/bearer` → 200
-4. [ ] **Render 쓰기 중단**(0번에서 정한 방식). 확인: Render DB `pg_stat_activity`에 앱 연결 0, 주요 테이블 행 수·최신 시각이 몇 분 동안 그대로
+4. [ ] **Render 쓰기 중단**(0번 "Render 쓰기 중단 방식"). 확인: Render DB `pg_stat_activity`에 앱 연결 0, 주요 테이블 행 수·최신 시각이 몇 분 동안 그대로
 5. [ ] **최종 복원(덤프를 VM에서 바로 복원).** VM에는 복호화 키가 없고 버킷에서 내려받을 권한도 없으므로, 암호화 백업을 거치지 않고 Render DB에서 바로 받아 넣는다.
    DB는 지우지 않는다 — 앱·조회 계정의 기본 권한(`ALTER DEFAULT PRIVILEGES FOR ROLE deepme_owner`)과 조회 계정 제한(60초·5분)은 DB 단위라 `DROP DATABASE`와 함께 사라진다.
    ```bash
@@ -108,7 +109,7 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
    정식 웹 출처 CORS: `curl -i -X OPTIONS -H 'Origin: https://deepme.site' -H 'Access-Control-Request-Method: POST' https://api.deepme.site/auth/google/access` → `access-control-allow-origin: https://deepme.site`.
    GA4·Sentry 분류는 여기서 확인할 수 없다(3절 직후 확인에서)
 9. [ ] 정식 웹 배포(`fastlane web_release`), Play 릴리스 게시(관리형 게시에서 게시)
-10. [ ] Render의 알림 끄기: Render env에서 `DISCORD_DELETION_WEBHOOK_URL`·`DISCORD_ERROR_WEBHOOK_URL` 제거(Render가 살아 있으면 자기 DB에서 같은 사용자를 삭제하고 알림을 또 보낸다)
+10. [ ] Render의 알림 끄기: Render env에서 `DISCORD_DELETION_WEBHOOK_URL`·`DISCORD_ERROR_WEBHOOK_URL` 제거(Render가 살아 있으면 자기 DB에서 같은 사용자를 삭제하고 알림을 또 보낸다. 0번 쓰기 중단 방식이 서비스를 내리는 것이면 해당 없음)
 11. [ ] **쿠키 세션 켜기(#144)** — 서버 이전 문제와 섞이지 않게 8단계 스모크 테스트가 통과한 뒤 따로 한다.
     1. Oracle `prod.env`에 `AUTH_SET_COOKIE_ON_POST=true` → 재시작. 스위치를 켜면 모든 로그인 응답에 쿠키(`Set-Cookie`)가 붙지만, 본문에서 토큰을 빼는 건 `cookie_session: true`를 보낸 요청뿐이다.
        앱과 플래그 없는 웹은 본문 토큰을 쓰고 쿠키는 저장하지 않는다(서버 로그·curl에서 이들 응답에 쿠키가 보여도 정상)
@@ -117,7 +118,7 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
        예전에 로그인해 토큰을 가진 웹 사용자는 계속 헤더로 인증되고, 새로 로그인할 때 쿠키로 바뀐다(앱이 요청마다 표식인지 토큰인지 본다)
     되돌리기: 플래그 없이 정식 웹을 다시 배포(서버 스위치는 켜 둬도 된다). 쿠키로 로그인한 웹 사용자는 표식이 남아 첫 API 요청이 401이 되고 한 번 재로그인한다(데이터 손실 없음)
 12. [ ] 배포 동결 해제: `gh workflow enable deploy-prod.yml`(동결 중 main에 push가 있었다면 자동으로 다시 돌지 않으므로 `workflow_dispatch`로 실행)
-13. [ ] 점검 종료 공지
+13. [ ] (점검 종료 공지 없음 — 0번 결정)
 
 ## 3. 직후 확인 (전환 뒤 24시간)
 
@@ -126,9 +127,8 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
 - [ ] 탈퇴 예약이 있으면 알림이 Oracle에서만 오는지(5분 주기 스케줄러)
 - [ ] GA4에 운영 웹·앱 이벤트가 들어오는지(`scripts/ga4_report.rb`), Sentry 웹 오류가 production으로 분류되는지
 - [ ] 감정대화 WebSocket 재연결(백그라운드 복귀)이 되는지
-- [ ] Render로 들어오는 요청(구버전 앱)이 0번에서 정한 대로 처리되는지, 0번 종료 기준 지표 측정 시작
 
-## 4. 정리 (되돌리기 판단이 끝나고, 구버전 사용자가 빠진 뒤)
+## 4. 정리 (되돌리기 판단이 끝난 뒤)
 
 - [ ] Render DB 백업 단계 끄기: VM의 `/etc/deepme/render-db.env`·`render-db.pgpass` 삭제(되돌리기 판단이 끝난 뒤. 그다음 백업부터 Oracle만)
 - [ ] 최종 덤프 보관: 버킷 수명주기(30일)와 VM 정리(14일)로 자동 삭제되므로, 오래 둘 것은 30일 안에 따로 옮긴다
@@ -141,7 +141,7 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
 
 ## 5. 되돌리기 (전환 당일 문제가 생기면)
 
-- 정식 웹·앱 게시 전(2번 9단계 전): Render 쓰기를 다시 열고 공지. Oracle `prod.env`에서 `DISCORD_DELETION_WEBHOOK_URL`을 빼고 재시작한다(Oracle 복사본에서도 탈퇴 처리가 돌아 Render와 알림이 두 번 간다).
+- 정식 웹·앱 게시 전(2번 9단계 전): Render 쓰기를 다시 연다(0번 쓰기 중단 방식을 되돌림, 예: Suspend였으면 Resume). Oracle `prod.env`에서 `DISCORD_DELETION_WEBHOOK_URL`을 빼고 재시작한다(Oracle 복사본에서도 탈퇴 처리가 돌아 Render와 알림이 두 번 간다).
   배포 동결 해제(`gh workflow enable deploy-prod.yml`). Oracle DB는 그대로 둬도 된다(다음 시도 때 다시 복원)
 - 게시 뒤: Oracle에 이미 새 데이터가 쌓였으므로 Render로 되돌리려면 그 데이터를 옮겨야 한다. 되돌리기 판단은 8단계 스모크 테스트에서 끝낸다.
   새 앱·웹은 `api.deepme.site`를 부르므로 DNS를 다른 서버로 돌리는 선택지도 있다(TTL을 미리 낮춘 경우)
