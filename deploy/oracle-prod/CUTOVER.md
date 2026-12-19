@@ -6,15 +6,15 @@
 출처: #118·#144·#130·#159 이슈, `deploy/oracle-prod/README.md`, `docs/handover/CI_CD.md`, 서버·앱 코드의 Render 의존(2026-12-17 grep),
 Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, VM의 DB 권한 조회. 새로 알게 된 항목은 여기에 더한다.
 
-## 지금 상태 (2026-12-18)
+## 지금 상태 (2026-12-19)
 
 | 항목 | 상태 |
 |---|---|
 | Oracle 운영 VM | `api.deepme.site`, `main` push마다 CI 통과 뒤 자동 배포(`deploy-prod.yml`), 알림은 운영 채널 `[운영·Oracle]` |
-| DB | 2026-12-15 운영 백업 복사본(Postgres 17). 실제 운영 데이터는 아직 Render DB |
+| DB | 2026-12-19 04:28 UTC 시점 Render 복사본(Postgres 17, 최종 복원 리허설). 실제 운영 데이터는 아직 Render DB |
 | 백업 | 매일 05:30 KST: Oracle DB와 Render DB(`render/`)를 따로 받아 VM 14일·버킷 30일 |
 | 감시·로그 | 외부 생존 감시(Cloudflare Worker, #162), 백업 실패 알림, 앱 로그 OCI Logging(#119) |
-| 앱·웹 | 스토어 앱·정식 웹은 Render를 부른다. 웹 프리뷰(`web-test.deepme.site`)는 2026-12-16부터 임시로 Oracle 운영을 부르는 빌드일 수 있다 |
+| 앱·웹 | 스토어 앱·정식 웹은 Render를 부른다. 웹 프리뷰(`web-test.deepme.site`)는 테스트 서버를 부른다(2026-12-19 되돌림) |
 | 앱의 알림·공지 수단 | 앱 안 공지·점검 안내·강제 업데이트 장치가 없다(`lib`에 공지·최소 버전 코드 없음) |
 
 ## 0. 먼저 정할 것
@@ -28,7 +28,7 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
 - [x] 웹 쿠키 세션(#144)은 전환 당일, 스모크 테스트 뒤 별도 단계로 켠다(2026-12-17 결정, 2번 11단계). 쿠키는 웹·서버가 같은 사이트일 때만 붙어 전환 전에는 켤 수 없다
 - [x] Discord 지표 명령(`/discord/interactions`)은 Oracle 운영으로 옮긴다(2026-12-18 결정). 운영 `prod.env`에 `DISCORD_APP_PUBLIC_KEY`·`DISCORD_ALLOWED_GUILD_IDS`를 넣었다(2026-12-18)
 - [x] Discord 포털 **General Information → Interactions Endpoint URL**을 `https://api.deepme.site/discord/interactions`로 저장(2026-12-18, 운영 로그에 Discord 서명 시험 요청 200·401 확인).
-  이때부터 테스트 서버 명령은 끊겼고, 전환 전까지는 Oracle DB가 12-15 복사본이라 지표도 그 시점 숫자다
+  이때부터 테스트 서버 명령은 끊겼고, 전환 전까지는 Oracle DB가 복사본(지금은 12-19 04:28 UTC 시점)이라 지표도 그 시점 숫자다
 - [ ] Discord에서 지표 명령을 실행해 응답 맨 앞이 운영 서버로 나오는지 확인(`docs/handover/DISCORD_METRICS.md`)
 - [x] 서버 웹 OAuth 흐름(`/auth/login/google`·`/auth/callback`): 쓰는 곳이 없어 지웠다(#176). 운영 `prod.env`의 `GOOGLE_CLIENT_SECRET`·`GOOGLE_REDIRECT_URI`는 읽는 코드가 없다
 - [ ] 개인정보 처리 위치: 실제 사용자 데이터는 2026-12-15부터 Oracle 도쿄(운영 VM 복사본·일일 백업·버킷 `render/` 백업)에도 있다. 방침 기재 시점 판단(법적 판단은 미확인)
@@ -69,17 +69,21 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
 ### 운영 VM
 - [x] 무중단 배포(블루그린)는 전환 뒤로 미룬다(2026-12-18). 재시작은 약 1.8초(2026-12-18 운영 VM 실측: 중지 → `Application startup complete`)이고,
   앱·웹의 WebSocket 재연결은 500ms 간격 최대 3회라 배포 순간 대화 중인 사용자는 연결 오류를 볼 수 있다. 하게 되면 운영 VM만(테스트 서버는 재시작 방식 유지)
-- [ ] **최종 복원 리허설**: 2번 1단계(배포 동결), 5단계(복원)와 그 확인, 7단계(기동), 12단계(동결 해제)를 지금 복사본으로 한 번 돌려 걸리는 시간과 권한을 확인한다(4단계 Render 쓰기 중단은 하지 않는다).
-  이때 5단계의 실제 명령(Render 접속 정보를 root로 읽어 `pg_dump`하는 부분 포함)을 확정해 이 문서에 넣는다.
-  리허설 7단계(기동) 전에 Oracle `prod.env`에서 `DISCORD_DELETION_WEBHOOK_URL`을 뺀다 — 복원하면 Render의 탈퇴 예약이 들어와, Render가 운영인 동안 같은 탈퇴 완료 알림이 두 번 간다. 2번 6단계에서 다시 넣는다
-- [ ] 웹 프리뷰를 테스트 서버로 되돌리기(`fastlane web_preview`) — 단, 2번 8단계 스모크 테스트에 Oracle 운영을 부르는 웹 빌드가 필요하므로 그 뒤에 한다
+- [x] **최종 복원 리허설**(2026-12-19): 2번 1단계(배포 동결), 5단계(복원)와 그 확인, 7단계(기동), 12단계(동결 해제)를 돌렸다(4단계 Render 쓰기 중단은 하지 않음).
+  결과: 동결 2초, 덤프+복원 10초(`rc=0`), 같은 시점 암호화 백업 14초, 기동 뒤 `/health/db` 200까지 2~3초. 서비스 중지는 아래 확인까지 포함해 47초였다
+  (journal: 04:28:13 Stopped → 04:28:58 Started → 04:29:00 startup complete). 외부 감시는 3분 연속 실패라야 알리므로 이 정도면 다운 알림 조건에 못 미친다.
+  확인: 테이블 14개·행 수 전부 일치, `alembic` 0023, 앱 계정 쓰기·시퀀스 정상(롤백), 조회 계정 쓰기 거부. 5단계 명령은 아래에 확정했다. 이 리허설로 Oracle DB는 12-19 04:28 UTC 시점 Render 데이터가 됐다.
+  탈퇴 알림: 복원하면 Render의 탈퇴 예약이 들어와 Render가 운영인 동안 같은 탈퇴 완료 알림이 두 번 갈 수 있다. 다시 리허설할 때는 복원한 **Oracle DB**에서 기동 전에
+  대기 예약(`SELECT count(*) FROM "user" WHERE deletion_requested_at IS NOT NULL`)을 세고(덤프 뒤에 Render에 들어온 예약까지 빠지지 않게 실제로 돌 데이터에서 센다),
+  0이 아니면 Oracle `prod.env`에서 `DISCORD_DELETION_WEBHOOK_URL`을 뺀다(2번 6단계에서 다시 넣는다). 12-19 리허설은 0건이라 빼지 않았다
+- [x] 웹 프리뷰를 테스트 서버로 되돌리기(`fastlane web_preview`, 2026-12-19 `0d48ec8`). 2번 8단계 스모크 테스트에는 Oracle 운영을 부르는 웹 빌드를 따로 만든다
 - [ ] `prod.env`의 `CORS_ALLOW_ORIGINS`에서 `https://web-test.deepme.site`를 뺄지(스모크 테스트 뒤)
 - [ ] 복호화 키 사본이 관리자 PC 밖에도 있는지(README "백업")
 - [ ] DNS: `api.deepme.site` TTL을 미리 낮춰 둘지(되돌리기에서 DNS를 옮길 경우. DNS 공급자·현재 TTL 미확인)
 
 ## 2. 전환 당일
 
-예상 알림: 5~7단계(서비스 중지~기동) 동안 외부 감시가 "서버 응답 없음"(3분 연속 실패)과 "복구"를 보낸다.
+예상 알림: 5~7단계(서비스 중지~기동)가 3분을 넘기면 외부 감시가 "서버 응답 없음"(3분 연속 실패)과 "복구"를 보낸다(12-19 리허설은 47초라 알림 조건에 못 미침).
 
 1. [ ] **배포 동결**: `main` 머지를 멈추고 `gh workflow disable deploy-prod.yml`(Oracle 자동 배포가 복원 중에 서비스를 켜고 마이그레이션을 돌리지 않게). Render의 웹훅 배포도 이 시간대엔 일어나지 않게 한다
 2. [ ] (점검 공지 없음 — 0번 결정)
@@ -88,12 +92,15 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
    확인: Render가 발급한 실제 토큰으로 `GET https://api.deepme.site/me/bearer` → 200
 4. [ ] **Render 쓰기 중단**(0번 "Render 쓰기 중단 방식"). 확인: Render DB `pg_stat_activity`에 앱 연결 0, 주요 테이블 행 수·최신 시각이 몇 분 동안 그대로
 5. [ ] **최종 복원(덤프를 VM에서 바로 복원).** VM에는 복호화 키가 없고 버킷에서 내려받을 권한도 없으므로, 암호화 백업을 거치지 않고 Render DB에서 바로 받아 넣는다.
-   DB는 지우지 않는다 — 앱·조회 계정의 기본 권한(`ALTER DEFAULT PRIVILEGES FOR ROLE deepme_owner`)과 조회 계정 제한(60초·5분)은 DB 단위라 `DROP DATABASE`와 함께 사라진다.
+   DB는 지우지 않는다 — 앱·조회 계정의 기본 권한(`ALTER DEFAULT PRIVILEGES FOR ROLE deepme_owner`)은 DB 단위라 `DROP DATABASE`와 함께 사라진다
+   (조회 계정 제한 60초·5분·읽기 전용은 계정 단위 설정이라 남는다, 2026-12-19 `pg_db_role_setting` 확인).
    ```bash
    sudo systemctl stop deepme-prod
-   # Render DB(/etc/deepme/render-db.env·render-db.pgpass)에서 받아 로컬은 postgres(peer)로 접속해 소유자 역할로 넣는다.
-   # set -o pipefail; pg_dump -Fc (Render) | sudo -u postgres pg_restore --clean --if-exists --no-owner --no-privileges \
-   #   --single-transaction --exit-on-error --role=deepme_owner -d deepme
+   # Render DB(/etc/deepme/render-db.env·render-db.pgpass, root만 읽음)에서 받아 로컬은 postgres(peer)로 접속해 소유자 역할로 넣는다.
+   sudo bash -c 'set -a; . /etc/deepme/render-db.env; set +a; set -o pipefail
+     PGPASSFILE=/etc/deepme/render-db.pgpass pg_dump -Fc --no-owner --no-privileges \
+     | sudo -u postgres pg_restore --clean --if-exists --no-owner --no-privileges \
+         --single-transaction --exit-on-error --role=deepme_owner -d deepme; echo "rc=$?"'
    # --single-transaction·--exit-on-error: 중간에 실패하면 지운 것까지 되돌려 반쯤 빈 DB가 남지 않는다.
    # --no-privileges: Render 쪽 역할의 GRANT를 가져오지 않는다. 권한은 소유자 역할로 만든 테이블에 기본 권한(앱·조회 계정)이 붙는다.
    # OS 사용자 deepme와 같은 이름의 DB 역할은 없어 peer로 붙을 수 없으므로 postgres로 접속해 --role로 바꾼다
