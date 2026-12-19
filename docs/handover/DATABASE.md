@@ -230,7 +230,9 @@ alembic/
     ├── 0018_deletion_reason_multi.py               # deletion_reason → deletion_reasons(JSON 배열)
     ├── 0019_deletion_feedback.py                   # deletionfeedback 테이블 추가, user.deletion_reasons 제거
     ├── 0020_add_greeting_message_stat.py           # greetingmessagestat 테이블 추가 (원래 0015, 운영 체인에 맞춰 끝으로 이동)
-    └── 0021_add_prompt_revision.py                 # promptrevision 테이블 추가 (테스트 서버 프롬프트 연구용)
+    ├── 0021_add_prompt_revision.py                 # promptrevision 테이블 추가 (테스트 서버 프롬프트 연구용)
+    ├── 0022_emotionsession_flow_state.py           # emotionsession.flow_state 칼럼 추가 (대화 흐름 상태)
+    └── 0023_drop_usertask.py                       # usertask 삭제 (마이그레이션 밖에서 생긴 빈 테이블, IF EXISTS)
 ```
 
 ### 4.2 마이그레이션 명령어

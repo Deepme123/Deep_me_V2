@@ -90,7 +90,7 @@ def test_head_migration_includes_analysiscard():
             "user",
             "user_need_selection",
         ]
-        assert _alembic_version(tmp_db) == "0022_emotionsession_flow_state"
+        assert _alembic_version(tmp_db) == "0023_drop_usertask"
     finally:
         if tmp_db.exists():
             tmp_db.unlink()
@@ -145,7 +145,44 @@ def test_greeting_message_stat_migration_keeps_existing_table():
         finally:
             conn.close()
         assert rows == [(3, 7)]
-        assert _alembic_version(tmp_db) == "0022_emotionsession_flow_state"
+        assert _alembic_version(tmp_db) == "0023_drop_usertask"
+    finally:
+        if tmp_db.exists():
+            tmp_db.unlink()
+
+
+def test_drop_usertask_removes_existing_table():
+    # 운영 DB 상황: 마이그레이션 밖에서 생긴 빈 usertask 테이블이 있다(#180).
+    tmp_db = _new_tmp_db("usertask-existing")
+    try:
+        _run_alembic(tmp_db, "0022_emotionsession_flow_state")
+        conn = sqlite3.connect(tmp_db)
+        try:
+            conn.execute(
+                "create table usertask (id integer primary key, user_id varchar not null, "
+                "task varchar not null, is_recommended boolean not null, created_at timestamp not null)"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        assert "usertask" in _table_names(tmp_db)
+
+        _run_alembic(tmp_db, "head")
+
+        assert "usertask" not in _table_names(tmp_db)
+        assert _alembic_version(tmp_db) == "0023_drop_usertask"
+    finally:
+        if tmp_db.exists():
+            tmp_db.unlink()
+
+
+def test_drop_usertask_is_noop_without_table():
+    # 테스트 DB 상황: 마이그레이션으로 만든 DB에는 usertask가 없다.
+    tmp_db = _new_tmp_db("usertask-absent")
+    try:
+        _run_alembic(tmp_db, "head")
+        assert "usertask" not in _table_names(tmp_db)
+        assert _alembic_version(tmp_db) == "0023_drop_usertask"
     finally:
         if tmp_db.exists():
             tmp_db.unlink()
