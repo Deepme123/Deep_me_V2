@@ -27,6 +27,7 @@
 | `user_need_selection` | 사용자가 최종 선택한 욕구 코드 (session_id 연결 가능) |
 | `greetingmessagestat` | 세션 오픈 인사 문구별 선택 횟수 카운터 |
 | `promptrevision` | 테스트 서버 프롬프트 연구용 수정 이력 (append-only, 테스트 런타임에서만 읽힘) |
+| `deletionfeedback` | 탈퇴 사유(사용자 삭제 뒤에도 남음, FK 없음) |
 
 ---
 
@@ -39,6 +40,7 @@ user_id    UUID        PK  DEFAULT gen_random_uuid()
 name       VARCHAR
 email      VARCHAR     UNIQUE INDEX
 created_at TIMESTAMP   DEFAULT now()
+deletion_requested_at TIMESTAMP NULL  -- 탈퇴 예약 시각(마이그레이션 0016). 유예(ACCOUNT_DELETION_GRACE_MINUTES)가 지나면 스케줄러가 삭제
 ```
 
 ### 3.2 `emotionsession`
@@ -52,6 +54,7 @@ emotion_label     VARCHAR     NULL  -- 분석 결과 감정 레이블
 topic             VARCHAR     NULL
 trigger_summary   VARCHAR     NULL
 insight_summary   VARCHAR     NULL
+flow_state        JSONB       NULL  -- 대화 흐름 상태(판단기 단계·마무리 위치 등). 매 턴 저장·재접속 시 복원(마이그레이션 0022)
 ```
 
 ### 3.3 `emotionstep`
@@ -199,6 +202,19 @@ content      TEXT         NULL   -- NULL = 파일 기본값으로 초기화
 created_at   TIMESTAMP
 ```
 
+### 3.13 `deletionfeedback`
+
+탈퇴 예약(`DELETE /me`) 때 받은 사유 코드입니다(`app/backend/services/account_deletion.py`). `user_id`는 참고용으로만
+두고 FK를 걸지 않아, 유예 뒤 `user` 행이 삭제돼도 남습니다(Discord 지표 명령이 탈퇴 수를 셀 때 씀). 사유 번호와 문구의
+대응은 앱(`AccountDeleteReason`)에만 있습니다(마이그레이션 0019).
+
+```sql
+feedback_id   UUID       PK
+user_id       UUID       INDEX   -- FK 아님
+reason_codes  JSON              -- 배열: [1~5], 1개 이상
+created_at    TIMESTAMP  INDEX
+```
+
 ---
 
 ## 4. 마이그레이션
@@ -335,4 +351,5 @@ user
 
 greetingmessagestat  -- 독립 테이블, FK 없음 (greeting_messages.txt 인덱스 기준)
 promptrevision       -- 독립 테이블, FK 없음 (테스트 런타임 프롬프트 이력)
+deletionfeedback     -- 독립 테이블, FK 없음 (user_id는 참고용, 사용자 삭제 뒤에도 남음)
 ```
