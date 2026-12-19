@@ -39,17 +39,20 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
 - [ ] 개인정보처리방침 개정: 제5조 위탁·국외 이전(Render 미국 → Oracle 일본, 병행 기간엔 둘 다), 제8조 "개인정보가 저장된 시스템". 별도 고지는 하지 않는다(0번)
 
 ### 앱 (Deepme123/DeepMe-frontend)
-- [ ] `lib/core/config/api_config.dart`의 `prodHost`를 `api.deepme.site`로. **이 값은 주소만이 아니다** — GA4 수집 여부(`analytics_collection.dart`의 `serverHost == ApiConfig.prodHost`)와
+- [ ] `lib/core/config/api_config.dart`의 `prodHost`를 `api.deepme.site`로(앱 PR Deepme123/DeepMe-frontend#107 작성됨, 머지 대기). **이 값은 주소만이 아니다** — GA4 수집 여부(`analytics_collection.dart`의 `serverHost == ApiConfig.prodHost`)와
   웹 Sentry 환경(`web_error_reporting.dart`, production/preview)도 이 값으로 정한다. 바꾸지 않고 `API_BASE_URL`만 넘기면 운영 GA4가 꺼지고 Sentry가 preview로 분류된다
-- [ ] fastlane `PROD_SERVER_HOST`(`android/fastlane/Fastfile`, 정식 웹·Play 배포 알림의 서버 칸)
-- [ ] 문서의 Render 주소: 앱 `CLAUDE.md`(5곳)·`README.md`(1곳)·`docs/server-issues.md`(3곳)
+- [ ] fastlane `PROD_SERVER_HOST`(`android/fastlane/Fastfile`, 정식 웹·Play 배포 알림의 서버 칸) — 같은 PR(#107)
+- [ ] 문서의 Render 주소: 앱 `CLAUDE.md`·`README.md` — 같은 PR(#107). `docs/server-issues.md`는 과거 조사 기록이라 그대로 둔다
+- [ ] **앱 PR #107을 언제 main에 머지할지.** Play 심사에 올릴 빌드에는 #107이 들어가야 하는데(Play 배포는 main에서), main에 머지한 뒤 정식 웹을 배포하면 그 웹은 Oracle 복사본 DB를 부른다.
+  전환 전에 머지한다면 그때부터 2번 9단계까지 `fastlane web_release`를 하지 않는다. #107은 #108의 base이므로 **머지 직전에 #108의 base를 `main`으로 바꾼다**(#108은 11단계까지 머지하지 않음)
 - [ ] 콜드 스타트 대비 코드(`ServerWarmup`, 로그인 화면 안내)는 Oracle에서 필요 없지만 그대로 둬도 동작한다. 정리는 전환 뒤 별도로
 - [ ] **Play 릴리스가 전환 전에 공개되지 않게.** `fastlane playstore`는 `release_status: "completed"`라 심사가 끝나면 바로 공개된다(Fastfile).
   전환 전에 공개되면 새 앱이 Oracle 복사본 DB에 쓰기 시작한다. Play Console **관리형 게시(Managed publishing)**를 켠 뒤 올린다.
   `draft:true`는 심사 제출을 미룰 뿐이라, 관리형 게시가 꺼져 있으면 제출한 뒤 승인 즉시 공개된다(draft로 올려도 제출 전에 관리형 게시를 켠다).
   확인: Play Console 게시 개요에서 "검토 완료, 게시 대기" 상태. 관리형 게시를 켜 두면 이후 릴리스·등록정보 변경도 수동 게시가 필요하므로 전환 뒤 끌지 정한다
-- [ ] 정식 웹은 전환 당일 `fastlane web_release`(`prodHost` 바뀐 빌드)
-- [ ] **쿠키 세션 준비(#144)**: 정식 웹 배포 스크립트(`scripts/web/deploy_release.sh`)가 `--dart-define=WEB_COOKIE_AUTH=true`를 넣을 수 있게 한다(지금은 없음. 2번 9단계는 플래그 없이, 11단계에서 플래그를 넣어 다시 배포)
+- [ ] 정식 웹은 전환 당일 `fastlane web_release`(#107이 들어간 main 빌드, 2번 9단계)
+- [ ] **쿠키 세션 준비(#144)**: 앱 PR Deepme123/DeepMe-frontend#108(#107 위에 쌓음, 작성됨, 머지 대기)이 정식 웹 배포(`scripts/web/deploy_release.sh`)를 **항상** `--dart-define=WEB_COOKIE_AUTH=true`로 빌드하게 한다.
+  배포마다 고르게 하면 쿠키 사용자가 있는데 토큰 빌드가 나갔을 때 전원이 401로 재로그인하기 때문이다. 그래서 #108 머지가 곧 정식 웹의 쿠키 전환이고, 2번 11단계에서 머지한다
 - [x] **쿠키 수명(#144)**: Chrome이 쿠키 만료를 400일로 줄이므로 토큰 수명 전체를 400일로 맞춘다(2026-12-18 결정). Oracle `prod.env` `ACCESS_TOKEN_EXPIRE_MINUTES=576000`(Render는 720000=500일 그대로). 쿠키·`expires_in`·JWT 만료가 같은 값에서 나온다(`tokens.ACCESS_MIN`)
 
 ### 서버 코드·설정
@@ -104,19 +107,19 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
 6. [ ] 탈퇴 알림 웹훅(`DISCORD_DELETION_WEBHOOK_URL`)이 Oracle `prod.env`에 있게 한다(2026-12-17에 넣었고, 리허설·되돌리기에서 뺐으면 다시 넣는다) — 서비스를 켜기 **전에**(켜면 5분 주기 탈퇴 처리가 돈다).
    복원한 DB에는 Render의 탈퇴 예약이 들어오므로, 이때부터 Render와 알림이 두 번 가지 않게 10단계를 미루지 않는다
 7. [ ] `sudo systemctl start deepme-prod` → `https://api.deepme.site/health/db` 200
-8. [ ] **스모크 테스트**: 스토어 앱·정식 웹은 아직 Render를 부르므로 Oracle 운영을 부르는 클라이언트로 한다(웹 프리뷰를 `API_BASE_URL=api.deepme.site`로 빌드한 것, 또는 `prodHost`를 바꾼 앱의 내부 테스트 빌드).
+8. [ ] **스모크 테스트**: 스토어 앱·정식 웹은 아직 Render를 부르므로 Oracle 운영을 부르는 클라이언트로 한다(웹 프리뷰를 `API_BASE_URL=api.deepme.site`로 빌드한 것. 앱은 운영 서버로 내부 테스트 빌드를 만드는 레인이 없다 — `firebase_test`는 테스트 서버 고정).
    로그인 → 감정대화 → 종료 → 분석카드 → 욕구 선택 → 만족도, 기록 목록. 서버 로그로 같은 흐름 확인.
    정식 웹 출처 CORS: `curl -i -X OPTIONS -H 'Origin: https://deepme.site' -H 'Access-Control-Request-Method: POST' https://api.deepme.site/auth/google/access` → `access-control-allow-origin: https://deepme.site`.
    GA4·Sentry 분류는 여기서 확인할 수 없다(3절 직후 확인에서)
-9. [ ] 정식 웹 배포(`fastlane web_release`), Play 릴리스 게시(관리형 게시에서 게시)
+9. [ ] 정식 웹 배포(#107이 main에 있는 상태로 `fastlane web_release`, #108은 아직 머지하지 않음), Play 릴리스 게시(관리형 게시에서 게시)
 10. [ ] Render의 알림 끄기: Render env에서 `DISCORD_DELETION_WEBHOOK_URL`·`DISCORD_ERROR_WEBHOOK_URL` 제거(Render가 살아 있으면 자기 DB에서 같은 사용자를 삭제하고 알림을 또 보낸다. 0번 쓰기 중단 방식이 서비스를 내리는 것이면 해당 없음)
 11. [ ] **쿠키 세션 켜기(#144)** — 서버 이전 문제와 섞이지 않게 8단계 스모크 테스트가 통과한 뒤 따로 한다.
     1. Oracle `prod.env`에 `AUTH_SET_COOKIE_ON_POST=true` → 재시작. 스위치를 켜면 모든 로그인 응답에 쿠키(`Set-Cookie`)가 붙지만, 본문에서 토큰을 빼는 건 `cookie_session: true`를 보낸 요청뿐이다.
        앱과 플래그 없는 웹은 본문 토큰을 쓰고 쿠키는 저장하지 않는다(서버 로그·curl에서 이들 응답에 쿠키가 보여도 정상)
-    2. 정식 웹을 `WEB_COOKIE_AUTH=true`로 다시 배포(`fastlane web_release`)
+    2. 앱 PR #108 머지(base는 #107 머지 전에 `main`으로 바꿔 둠) → `fastlane web_release`(이 배포부터 정식 웹이 쿠키 세션)
     3. 실브라우저로 `deepme.site`에서 로그인 → 감정대화(WebSocket 쿠키 인증) → 로그아웃(`POST /auth/logout`이 쿠키를 지움). 서버 로그로 확인.
        예전에 로그인해 토큰을 가진 웹 사용자는 계속 헤더로 인증되고, 새로 로그인할 때 쿠키로 바뀐다(앱이 요청마다 표식인지 토큰인지 본다)
-    되돌리기: 플래그 없이 정식 웹을 다시 배포(서버 스위치는 켜 둬도 된다). 쿠키로 로그인한 웹 사용자는 표식이 남아 첫 API 요청이 401이 되고 한 번 재로그인한다(데이터 손실 없음)
+    되돌리기: Firebase 콘솔 Hosting → deepme → Release history에서 9단계 배포로 Roll back(다시 빌드하지 않음). 이후 정식 배포도 토큰 방식이어야 하면 앱에서 #108을 revert한다(서버 스위치는 켜 둬도 된다). 쿠키로 로그인한 웹 사용자는 표식이 남아 첫 API 요청이 401이 되고 한 번 재로그인한다(데이터 손실 없음)
 12. [ ] 배포 동결 해제: `gh workflow enable deploy-prod.yml`(동결 중 main에 push가 있었다면 자동으로 다시 돌지 않으므로 `workflow_dispatch`로 실행)
 13. [ ] (점검 종료 공지 없음 — 0번 결정)
 
@@ -143,6 +146,7 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
 
 - 정식 웹·앱 게시 전(2번 9단계 전): Render 쓰기를 다시 연다(0번 쓰기 중단 방식을 되돌림, 예: Suspend였으면 Resume). Oracle `prod.env`에서 `DISCORD_DELETION_WEBHOOK_URL`을 빼고 재시작한다(Oracle 복사본에서도 탈퇴 처리가 돌아 Render와 알림이 두 번 간다).
   배포 동결 해제(`gh workflow enable deploy-prod.yml`). Oracle DB는 그대로 둬도 된다(다음 시도 때 다시 복원)
+  #107이 main에 있으면 다음 시도까지 `fastlane web_release`를 하지 않고, 게시 대기 중인 Play 릴리스도 게시하지 않는다(다음 시도가 멀면 앱에서 #107을 revert)
 - 게시 뒤: Oracle에 이미 새 데이터가 쌓였으므로 Render로 되돌리려면 그 데이터를 옮겨야 한다. 되돌리기 판단은 8단계 스모크 테스트에서 끝낸다.
   새 앱·웹은 `api.deepme.site`를 부르므로 DNS를 다른 서버로 돌리는 선택지도 있다(TTL을 미리 낮춘 경우)
 - Oracle 앱 문제는 이전 커밋으로 되돌려 배포(`deploy/oracle-prod/README.md` "되돌리기")
