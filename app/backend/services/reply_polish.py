@@ -5,7 +5,7 @@
 
 - rewrite_rules: LLM으로 다시 써야 할 문장(고쳐 말하기, 고르기 질문, 사용자가 쓰지 않은 감정 말,
   진행 메모가 이번에 쓰지 말라고 한 어미)을 찾아 고쳐 쓰기 지시를 만든다. 실제 호출은 WS 쪽에서 한다.
-- tidy_reply: 규칙으로 정리한다(ㅠ, 웃지 않았는데 붙은 ㅋㅋ, 쉼표, 목록 밖 이모지와 개수, 줄바꿈).
+- tidy_reply: 규칙으로 정리한다(ㅠ, 마크다운 굵게(**), 웃지 않았는데 붙은 ㅋㅋ, 쉼표, 목록 밖 이모지와 개수, 줄바꿈).
 """
 from __future__ import annotations
 
@@ -99,6 +99,8 @@ def rewrite_instruction(rules: Iterable[RewriteRule], *, avoid_endings: Iterable
 def tidy_reply(text: str, *, max_emoji: int = 0, user_text: str = "") -> str:
     """규칙 정리. max_emoji: 남길 이모지 수(목록 안의 것만, 앞에서부터)."""
     out = re.sub(r"\s*[ㅠㅜ]+", "", text)
+    # 앱은 마크다운을 그리지 않아 굵게 표시(**)가 글자 그대로 보인다.
+    out = out.replace("**", "")
     # 쉼표는 띄어쓰기로(뒤에 공백이 없는 숫자 속 쉼표는 그대로).
     out = re.sub(r",\s+", " ", out)
 
