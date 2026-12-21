@@ -102,6 +102,7 @@ from app.backend.services.ws_utils import (
     safe_str,
 )
 from app.backend.services.web_test_user import resolve_emotion_user_id
+from app.core.auth import is_active_user
 from app.backend.core.prompt_loader import get_judge_prompt, get_system_prompt, get_task_prompt
 from app.backend.services.convo_policy import is_activity_turn  # noqa: F401 — test patch point
 from app.backend.services.close_policy import (
@@ -799,12 +800,16 @@ class _EmotionWSHandler:
             if not uid:
                 return False
 
-            # user 존재 검증 (없으면 중단) — 지연 import로 순환참조 방지
+            # 계정 확인: 없거나 탈퇴를 예약했으면 중단(#191). accept 뒤라 앱이 4401을 받아 로그인 화면으로 간다.
             from app.backend.models.user import User
 
-            user_exists = await session_with_db(lambda db: db.get(User, uid) is not None)
-            if not user_exists:
-                logger.warning("bootstrap: user not found | user_id=%s", uid)
+            def _account_state(db):
+                user = db.get(User, uid)
+                return "active" if is_active_user(user) else ("missing" if user is None else "deletion_requested")
+
+            account_state = await session_with_db(_account_state)
+            if account_state != "active":
+                logger.warning("bootstrap: user not active | user_id=%s state=%s", uid, account_state)
                 await self.websocket.close(code=4401, reason="user_not_found")
                 return False
 

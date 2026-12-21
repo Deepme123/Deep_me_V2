@@ -19,7 +19,7 @@ from starlette.datastructures import Headers, QueryParams
 from app.backend.core import tokens
 from app.backend.routers import auth as auth_router
 from app.backend.services import ws_protocol
-from app.core.auth import get_current_user
+from app.core.auth import get_token_user
 
 ALLOWED = "https://web-test.deepme.site"
 
@@ -105,11 +105,11 @@ def api():
     app = FastAPI()
 
     @app.get("/thing")
-    def read(user_id: Annotated[str, Depends(get_current_user)]):
+    def read(user_id: Annotated[str, Depends(get_token_user)]):
         return {"user_id": user_id}
 
     @app.post("/thing")
-    def write(user_id: Annotated[str, Depends(get_current_user)]):
+    def write(user_id: Annotated[str, Depends(get_token_user)]):
         return {"user_id": user_id}
 
     return TestClient(app)
@@ -180,3 +180,22 @@ def test_ws_cookie_auth_requires_allowed_origin(origin, from_cookie, rejected):
     ws = _ws(headers={"origin": origin} if origin else {})
 
     assert ws_protocol.cookie_origin_rejected(ws, from_cookie=from_cookie) is rejected
+
+
+# 쿠키 세션도 계정 상태를 본다: 탈퇴를 예약한 계정의 쿠키로는 인증 API를 쓸 수 없다(#191).
+def test_cookie_auth_rejects_deletion_requested_user(monkeypatch):
+    from app.core import auth as core_auth
+    from app.db import session as db_session
+
+    deleted = SimpleNamespace(deletion_requested_at=object())
+    app = FastAPI()
+
+    @app.get("/strict")
+    def strict(user_id: Annotated[str, Depends(core_auth.get_current_user)]):
+        return {"user_id": user_id}
+
+    app.dependency_overrides[db_session.get_session] = lambda: SimpleNamespace(get=lambda *_a: deleted)
+    client = TestClient(app)
+    client.cookies.set("access_token", _jwt())
+
+    assert client.get("/strict").status_code == 401
