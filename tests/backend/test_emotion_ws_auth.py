@@ -27,7 +27,7 @@ class FakeDB:
     def get(self, model, pk):
         model_name = getattr(model, "__name__", "")
         if model_name == "User":
-            return SimpleNamespace(user_id=pk)
+            return SimpleNamespace(user_id=pk, deletion_requested_at=None)
         if model_name == "EmotionSession" and self.session and self.session.session_id == pk:
             return self.session
         return None
@@ -117,3 +117,39 @@ def test_websocket_cookie_auth_from_other_site_is_closed(monkeypatch):
 
     assert exc.value.code == 4403
 
+
+
+# 탈퇴를 예약한 계정에 남은 토큰으로는 감정대화를 열 수 없다(#191). 행은 유예 기간 동안 남아 있다.
+def test_websocket_rejects_deletion_requested_user(monkeypatch):
+    user_id = uuid4()
+
+    class DeletionRequestedDB(FakeDB):
+        def get(self, model, pk):
+            if getattr(model, "__name__", "") == "User":
+                return SimpleNamespace(user_id=pk, deletion_requested_at=object())
+            return super().get(model, pk)
+
+    fake_db = DeletionRequestedDB()
+
+    @contextmanager
+    def fake_session_scope():
+        yield fake_db
+
+    async def fake_with_db(fn, *args, **kwargs):
+        return fn(fake_db, *args, **kwargs)
+
+    monkeypatch.setattr(emotion_ws, "session_scope", fake_session_scope)
+    monkeypatch.setattr(emotion_ws, "session_with_db", fake_with_db)
+    monkeypatch.setattr(
+        emotion_ws, "protocol_decode_user_id_from_token", lambda token: user_id if token == "t" else None
+    )
+    app = FastAPI()
+    app.include_router(emotion_ws.router)
+    client = TestClient(app)
+
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect("/ws/emotion", headers={"authorization": "Bearer t"}) as ws:
+            ws.receive_json()
+
+    # accept 뒤(bootstrap)에 닫아야 앱이 4401을 받는다. accept 전 거절(auth_required)은 운영에서 HTTP 403이 된다.
+    assert (exc.value.code, exc.value.reason) == (4401, "user_not_found")

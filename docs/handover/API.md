@@ -83,10 +83,12 @@ Google Access 토큰으로 로그인합니다 (userinfo 엔드포인트 조회, 
 환경변수 `EMOTION_NO_AUTH_WEB_TEST=true`로 설정된 경우에만 토큰 없이도
 결정론적인 웹 테스트용 익명 유저(`WEB_TEST_USER_EMAIL`)로 폴백합니다
 (`web_test_user.resolve_emotion_user_id`) — 기본값은 `false`이므로 토큰이
-없으면 `401`입니다.
+없으면 `401`입니다. 토큰이 있어도 계정이 없거나 탈퇴를 예약했으면 `401`입니다(#191 — 액세스 토큰 수명이
+길어 탈퇴 예약 뒤에도 다른 기기에 남은 토큰이 유효하므로). 다른 인증 API도 같고(`get_current_user`), 탈퇴 요청
+`DELETE /me`만 토큰만 보고 받습니다(재요청은 같은 예약 결과 200, 삭제가 끝난 계정은 404).
 이 폴백은 `APP_ENV`가 `development`/`local`일 때만 동작합니다. Render 테스트
 서비스에서도 동작하지 않습니다(감정대화 웹테스트 페이지는 Google 로그인으로 토큰을 받습니다).
-웹소켓(`/ws/emotion`)도 같은 함수를 사용합니다.
+웹소켓(`/ws/emotion`)도 같은 함수로 사용자를 정하고, 계정 상태는 연결 뒤 따로 봅니다(아래 WebSocket 절, `4401`).
 
 ### `GET /emotion/sessions`
 
@@ -112,8 +114,9 @@ WebSocket 연결 주소: `ws://localhost:8000/ws/emotion`
 ```
 
 인증 토큰이 없으면 연결이 `4401`로 거부됩니다(`auth_required`). 토큰은 있지만
-무효하면 `4401`(`invalid_token`), 토큰의 유저가 DB에 없으면 `4401`
-(`user_not_found`)로 닫힙니다.
+무효하면 `4401`(`invalid_token`), 토큰의 유저가 DB에 없거나 탈퇴를 예약했으면 연결(accept) 뒤 세션을 열기 전에
+`4401`(`user_not_found`)로 닫힙니다. accept 전에 닫는 경우(`auth_required`, `invalid_token`)는 uvicorn이 HTTP 403
+핸드셰이크 거절로 바꿔 클라이언트가 close code를 받지 못합니다.
 
 ### 연결 직후 자동 동작 (클라이언트 액션 불필요)
 

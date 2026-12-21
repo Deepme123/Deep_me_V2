@@ -152,7 +152,7 @@ app/desire/
 
 ```
 app/core/
-├── auth.py                # get_current_user/get_current_user_optional (FastAPI Depends)
+├── auth.py                # get_current_user(탈퇴 예약·삭제 계정 401)/get_token_user(토큰만, DELETE /me)/get_current_user_optional (FastAPI Depends)
 ├── jwt.py                  # 액세스 토큰 검증(decode_access_token)
 ├── llm_settings.py       # LLM_MODEL/TEMPERATURE/MAX_TOKENS/TIMEOUT 공용 로더 (레거시 이름 폴백 포함)
 ├── models/
