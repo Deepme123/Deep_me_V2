@@ -320,6 +320,7 @@ def _build_client(engine, user_id):
             yield session
 
     app.dependency_overrides[user_router_module.get_current_user] = lambda: str(user_id)
+    app.dependency_overrides[user_router_module.get_token_user] = lambda: str(user_id)
     app.dependency_overrides[db_session_module.get_session] = _get_db
     return TestClient(app)
 

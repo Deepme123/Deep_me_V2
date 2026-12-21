@@ -48,6 +48,7 @@ class Summary:
     days: int
     signups: int
     sessions_started: int
+    sessions_talked: int
     active_users: int
     sessions_ended: int
     cards: int
@@ -69,19 +70,25 @@ def summary(db: Session, w: Window) -> Summary:
     started = _count(
         db, select(func.count()).select_from(EmotionSession).where(*in_range(EmotionSession.started_at))
     )
-    ended = _count(
-        db,
-        select(func.count())
-        .select_from(EmotionSession)
-        .where(*in_range(EmotionSession.started_at), EmotionSession.ended_at.is_not(None)),
-    )
-    # 사용자 턴 수(세션별)는 step_type만 센다. 본문 칼럼은 읽지 않는다.
+    # 대화 화면을 열면 서버가 세션을 열고 인사하므로, 말 없이 닫은 세션은 대화로 보지 않는다.
+    # 사용자가 한 번 이상 말한 세션(사용자 턴 수는 step_type만 센다. 본문 칼럼은 읽지 않는다)을
+    # 말을 한 세션·종료 비율·세션당 턴이 함께 쓴다.
     turns_per_session = (
         select(EmotionStep.session_id, func.count().label("turns"))
         .join(EmotionSession, EmotionSession.session_id == EmotionStep.session_id)
         .where(EmotionStep.step_type == "user", *in_range(EmotionSession.started_at))
         .group_by(EmotionStep.session_id)
         .subquery()
+    )
+    talked = _count(db, select(func.count()).select_from(turns_per_session))
+    ended = _count(
+        db,
+        select(func.count())
+        .select_from(EmotionSession)
+        .where(
+            EmotionSession.session_id.in_(select(turns_per_session.c.session_id)),
+            EmotionSession.ended_at.is_not(None),
+        ),
     )
     avg_turns = db.exec(select(func.avg(turns_per_session.c.turns))).one()
     active_users = _count(
@@ -109,6 +116,7 @@ def summary(db: Session, w: Window) -> Summary:
         days=w.days,
         signups=signups,
         sessions_started=started,
+        sessions_talked=talked,
         active_users=active_users,
         sessions_ended=ended,
         cards=cards,
@@ -168,9 +176,10 @@ def format_summary(s: Summary, env_label: str) -> str:
             f"**[{env_label}] 최근 {s.days}일 지표**",
             "```",
             f"신규 가입          {s.signups}",
-            f"대화 시작 세션     {s.sessions_started}",
+            f"열린 대화 세션     {s.sessions_started}",
+            f"말을 한 세션       {s.sessions_talked} (열린 세션의 {_pct(s.sessions_talked, s.sessions_started)})",
+            f"대화 종료 세션     {s.sessions_ended} (말을 한 세션의 {_pct(s.sessions_ended, s.sessions_talked)})",
             f"말을 한 사용자     {s.active_users}",
-            f"대화 종료 세션     {s.sessions_ended} ({_pct(s.sessions_ended, s.sessions_started)})",
             f"분석 카드 생성     {s.cards}",
             f"세션당 사용자 턴   {_num(s.avg_user_turns)}",
             f"욕구 선택          {s.desire_selections}",

@@ -1,8 +1,13 @@
+from uuid import UUID
+
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
+from sqlmodel import Session
 
+from app.backend.models.user import User
 from app.core.jwt import decode_access_token
 from app.core.origins import is_allowed_origin
+from app.db.session import get_session
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 oauth2_optional_scheme = OAuth2PasswordBearer(
@@ -24,8 +29,30 @@ def _extract_jwt(request: Request, token: str | None) -> str | None:
     return cookie_token
 
 
-def get_current_user(request: Request, token: str | None = Depends(oauth2_optional_scheme)):
-    """Strict auth dependency; raises when no/invalid token.
+def is_active_user(user: User | None) -> bool:
+    """토큰 주인이 아직 서비스를 쓸 수 있는가. 삭제됐거나 탈퇴를 예약한 계정은 아니다.
+
+    액세스 토큰은 수명이 길어(운영 400일) 탈퇴 예약 뒤에도 다른 기기·브라우저에 남은 토큰이 유효하다.
+    """
+    return user is not None and user.deletion_requested_at is None
+
+
+def require_active_user(db: Session, user_id: str | UUID) -> None:
+    try:
+        uid = UUID(str(user_id))
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="유효하지 않은 인증 정보입니다")
+    if not is_active_user(db.get(User, uid)):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="탈퇴했거나 없는 계정입니다",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+def get_token_user(request: Request, token: str | None = Depends(oauth2_optional_scheme)):
+    """토큰만 확인하는 인증(계정 상태는 보지 않음). 탈퇴 요청(`DELETE /me`)처럼 탈퇴 예약·삭제된 계정도
+    받아야 하는 경로만 쓴다. 나머지는 [get_current_user].
 
     헤더가 없어도 쿠키를 볼 수 있게 선택형 스킴으로 받는다. 엄격형(auto_error)은 헤더가 없으면
     쿠키를 읽기 전에 401을 던져, 쿠키 인증이 REST에서 동작하지 않았다.
@@ -42,6 +69,15 @@ def get_current_user(request: Request, token: str | None = Depends(oauth2_option
             headers={"WWW-Authenticate": "Bearer"},
         )
     return payload["sub"]
+
+
+def get_current_user(
+    db: Session = Depends(get_session),
+    user_id: str = Depends(get_token_user),
+):
+    """Strict auth dependency; 토큰이 없거나 틀리거나, 계정이 삭제·탈퇴 예약됐으면 401."""
+    require_active_user(db, user_id)
+    return user_id
 
 
 def get_current_user_optional(

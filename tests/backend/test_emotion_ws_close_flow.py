@@ -57,7 +57,7 @@ class FakeDB:
     def get(self, model, pk):
         model_name = getattr(model, "__name__", "")
         if model_name == "User":
-            return SimpleNamespace(user_id=pk)
+            return SimpleNamespace(user_id=pk, deletion_requested_at=None)
         if model_name == "EmotionSession":
             session = self.store.session
             if session and session.session_id == pk:

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlmodel import Session, select
 
 from app.db.session import get_session
-from app.core.auth import get_current_user_optional
+from app.core.auth import get_current_user_optional, require_active_user
 from app.core.models.emotion import EmotionSession, EmotionStep
 from app.backend.schemas.emotion import EmotionSessionRead
 from app.backend.services.web_test_user import resolve_emotion_user_id
@@ -18,7 +18,11 @@ def _emotion_user_id(
     db: Session = Depends(get_session),
     current_user: str | None = Depends(get_current_user_optional),
 ) -> UUID:
-    return resolve_emotion_user_id(db, current_user)
+    user_id = resolve_emotion_user_id(db, current_user)
+    # 선택형 인증이라 계정 상태는 여기서 본다(탈퇴 예약·삭제면 401). WS는 accept 뒤 bootstrap이 본다 —
+    # accept 전에 닫으면 uvicorn이 HTTP 403으로 바꿔 앱이 4401(로그인 화면 이동)을 받지 못한다.
+    require_active_user(db, user_id)
+    return user_id
 
 
 @router.get("/sessions", response_model=list[EmotionSessionRead])
