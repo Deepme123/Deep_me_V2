@@ -2,7 +2,7 @@
 
 `main` push(문서만 바꾼 push 제외) 때 `.github/workflows/deploy-prod.yml`이 공용 워크플로 `deploy-oracle.yml`로
 그 커밋의 CI를 먼저 돌리고, 통과하면 VM의 배포 스크립트로 **정확히 그 커밋**을 배포한다. 테스트 서버와 같은 구조다(`deploy/oracle-test/README.md`).
-전환 전에는 Render 운영과 함께 돈다. 앱은 아직 이 주소를 쓰지 않고, 데이터는 2026-12-15 운영 백업 복사본이다.
+전환 전에는 Render 운영과 함께 돈다. 앱은 아직 이 주소를 쓰지 않고, 데이터는 Render DB 복사본이다(복사 시점은 `CUTOVER.md` "지금 상태" 표).
 
 | 항목 | 값 |
 |---|---|
@@ -91,7 +91,7 @@
 
 - 회수 방지 타이머(`deepme-keepalive.timer`, 테스트 서버와 같은 파일), journald 1GB·30일
 - iptables 80·443 허용(`netfilter-persistent save`)
-- env: `DEPLOY_ENV=prod`. 오류 알림(`DISCORD_ERROR_WEBHOOK_URL`)은 2026-12-16에 넣었다(이 VM에서 난 오류만 가므로 Render와 겹치지 않음. 제목 라벨은 Render와 같은 `[운영 서버]`). 탈퇴 알림(`DISCORD_DELETION_WEBHOOK_URL`)은 2026-12-17에 넣었다. 그때 복사본 DB의 탈퇴 예약이 0건이라 Render와 같은 알림이 두 번 가지 않는다 — Render DB를 다시 복원하기 전까지만(복원하면 Render의 예약이 들어온다. 리허설 때는 빼 둔다, `CUTOVER.md`).
+- env: `DEPLOY_ENV=prod`. 오류 알림(`DISCORD_ERROR_WEBHOOK_URL`)은 2026-12-16에 넣었다(이 VM에서 난 오류만 가므로 Render와 겹치지 않음. 제목 라벨은 Render와 같은 `[운영 서버]`). 탈퇴 알림(`DISCORD_DELETION_WEBHOOK_URL`)은 2026-12-17에 넣었다. 복사본 DB에 탈퇴 예약이 있으면 Render와 같은 알림이 두 번 갈 수 있어, Render DB를 다시 복원할 때마다 복원한 DB의 대기 예약을 세어 0이 아니면 뺀다(`CUTOVER.md` 리허설 항목). 2026-12-17·12-19(리허설 복원) 모두 0건이라 넣어 둔 상태다.
   이 VM에서 일어난 탈퇴(웹 프리뷰로 운영 서버를 시험할 때 등)도 Render와 같은 `[운영 서버]` 라벨로 같은 채널에 가므로 알림만으로는 구분되지 않는다.
   탈퇴 처리 스케줄러는 끌 수 없어 켜져 있지만 복사본 DB에서만 돈다.
 
