@@ -55,8 +55,12 @@ def _seed(engine):
         db.commit()
         s1 = EmotionSession(user_id=u1.user_id, started_at=now - timedelta(days=1), ended_at=now)
         s2 = EmotionSession(user_id=u1.user_id, started_at=now - timedelta(days=2))
-        s_old = EmotionSession(user_id=u2.user_id, started_at=old)
-        db.add_all([s1, s2, s_old])
+        s_old = EmotionSession(user_id=u2.user_id, started_at=old, ended_at=old)  # 기간 밖: 말을 했고 종료됨
+        # 대화 화면을 열고 인사만 받은 세션(사용자 말 없음)
+        s_greet = EmotionSession(user_id=u1.user_id, started_at=now - timedelta(days=3))
+        # 말 없이 종료된 세션(클라이언트 close)은 종료 세션에 넣지 않는다
+        s_closed_silent = EmotionSession(user_id=u1.user_id, started_at=now - timedelta(days=3), ended_at=now)
+        db.add_all([s1, s2, s_old, s_greet, s_closed_silent])
         db.commit()
         steps = [
             EmotionStep(session_id=s1.session_id, step_order=1, step_type="assistant", user_input="", gpt_response="안녕"),
@@ -64,6 +68,7 @@ def _seed(engine):
             EmotionStep(session_id=s1.session_id, step_order=3, step_type="user", user_input=SECRET_TEXT, gpt_response=""),
             EmotionStep(session_id=s2.session_id, step_order=1, step_type="user", user_input=SECRET_TEXT, gpt_response=""),
             EmotionStep(session_id=s_old.session_id, step_order=1, step_type="user", user_input="old", gpt_response=""),
+            EmotionStep(session_id=s_greet.session_id, step_order=1, step_type="assistant", user_input="", gpt_response="안녕"),
         ]
         db.add_all(steps)
         db.add(AnalysisCard(session_id=s1.session_id, created_at=now, tags=[SECRET_TEXT]))
@@ -83,7 +88,7 @@ def test_summary_counts_only_inside_window(engine):
     _seed(engine)
     with Session(engine) as db:
         s = dm.summary(db, dm.window(7))
-    assert (s.signups, s.sessions_started, s.active_users, s.sessions_ended) == (1, 2, 1, 1)
+    assert (s.signups, s.sessions_started, s.sessions_talked, s.active_users, s.sessions_ended) == (1, 4, 2, 1, 1)
     # 탈퇴 신청은 유저 행이 지워진 신청(6일 전)도 센다
     assert (s.cards, s.desire_selections, s.ratings, s.deletion_requests) == (1, 2, 2, 2)
     assert s.avg_user_turns == pytest.approx(1.5)  # s1 2턴, s2 1턴
@@ -163,6 +168,8 @@ def test_unknown_command_is_refused(client):
 def test_metrics_message_shows_counts(client):
     body, headers = _signed({"type": 2, "guild_id": GUILD, "data": {"name": "metrics"}})
     content = client.post("/discord/interactions", content=body, headers=headers).json()["data"]["content"]
-    assert "대화 시작 세션     2" in content
-    assert "대화 종료 세션     1 (50%)" in content
+    assert "열린 대화 세션     4" in content
+    # 비율: 말을 한 세션은 열린 세션 대비, 종료는 말을 한 세션 대비(인사만 받은 세션 제외)
+    assert "말을 한 세션       2 (열린 세션의 50%)" in content
+    assert "대화 종료 세션     1 (말을 한 세션의 50%)" in content
     assert "만족도 응답        2 (평균 3.00)" in content
