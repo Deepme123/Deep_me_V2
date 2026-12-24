@@ -104,7 +104,7 @@ def _run_notify(tmp_path: Path, bin_dir: Path, **extra) -> tuple[dict, str]:
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "RESULT": "success", "CI_RESULT": "success", "DEPLOYED_SHA": "abcdef1234567890",
-        "RUN_URL": "https://example/run", "GH_TOKEN": "x", "REPO": "o/r", "ENV_LABEL": "운영·Oracle",
+        "RUN_URL": "https://example/run", "GH_TOKEN": "x", "REPO": "o/r", "ENV_LABEL": "운영",
         "DEPLOY_URL": "https://api.example", "SERVICE": "deepme-prod", "DISCORD_WEBHOOK_URL": "https://hook",
         "GITHUB_RUN_ID": "111", **extra,
     }

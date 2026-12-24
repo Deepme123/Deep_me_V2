@@ -180,7 +180,7 @@ def _truncate(text: str, limit: int) -> str:
 # Discord는 외부 서비스다. 예외 메시지와 로그 인자에는 사용자 대화·LLM 출력이 섞일 수 있으므로
 # (pydantic ValidationError의 input_value, SQLAlchemy 오류의 parameters, `%s`로 넣은 예외 등)
 # 알림에는 예외 종류·코드 위치·포맷 문자열과, 종류별로 안전한 부분만 고른 예외 설명
-# (safe_exception_detail: DB 드라이버 메시지, 네트워크 오류, API 상태 코드 등)만 보낸다. 전체 내용은 Render 로그(stdout)에서 본다.
+# (safe_exception_detail: DB 드라이버 메시지, 네트워크 오류, API 상태 코드 등)만 보낸다. 전체 내용은 서버 로그(stdout, VM journald)에서 본다.
 _SAFE_ARG_TYPES = (int, float, bool, type(None), UUID)
 _REDACTED = "‹생략›"
 # 로그 문장은 포맷 문자열이 상수임을 확인한 곳에서만 싣는다. 앱 코드(app.*)는 테스트(AST)로 고정한다.
@@ -219,7 +219,7 @@ def _format_frame(frame: traceback.FrameSummary) -> str:
 def _call_path(exc: BaseException) -> str:
     """알림용 호출 경로. 예외마다 앱 코드(app/) 프레임만 바깥→안쪽 순으로 싣고, 앱 프레임이 없으면
     마지막 몇 프레임을 싣는다. 마지막 예외를 먼저 두고 원인 예외는 구분선 아래에 둔다.
-    라이브러리 프레임 전체와 예외 메시지는 Render 로그(stdout)에서 본다."""
+    라이브러리 프레임 전체와 예외 메시지는 서버 로그(stdout, VM journald)에서 본다."""
     chain = _exception_chain(exc)[::-1]
     blocks = []
     for index, item in enumerate(chain):
@@ -400,7 +400,7 @@ def setup_logging(level: int = logging.INFO) -> None:
     _attach_filter(h, SensitiveExceptionFilter)
     logger.addHandler(h)
     # httpx는 INFO로 모든 요청 URL을 남긴다("HTTP Request: POST <url>"). Discord 웹훅 토큰,
-    # Render 배포 훅 키, Google tokeninfo의 id_token·access_token이 URL에 들어 있으므로 WARNING 이상만 남긴다.
+    # Google tokeninfo의 id_token·access_token이 URL에 들어 있으므로 WARNING 이상만 남긴다.
     for name in _URL_LOGGING_LIBRARIES:
         logging.getLogger(name).setLevel(logging.WARNING)
 

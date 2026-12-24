@@ -8,7 +8,7 @@
 Oracle 배포의 공용 워크플로(`deploy-oracle.yml`, 테스트 `deploy-test.yml`·운영 `deploy-prod.yml`이 부름)가 배포 전에 같은 워크플로를 불러 돌립니다(`workflow_call`).
 `develop`에 머지되면 바로 테스트 서버로 배포되므로 `develop` 대상 PR에서도 검사합니다. `develop`은 ruleset
 `protect-develop`으로 PR을 거쳐야 하고 `test`·`migrations`가 통과해야 머지되며, 삭제와 강제 push가 막혀 있습니다.
-Oracle 배포는 CI를 통과한 커밋만 배포합니다. Render 운영 배포(웹훅, `main`)는 CI 결과를 기다리지 않습니다(`main`은 PR에서 CI를 거쳐 머지).
+운영·테스트 배포(Oracle VM)는 CI를 통과한 커밋만 배포합니다.
 
 | Job | 내용 |
 |-----|------|
@@ -28,71 +28,16 @@ async 경로 안의 동기 DB 호출은 ruff가 잡지 못하므로 리뷰로 �
 `alembic check`로 확인합니다 — 마이그레이션 파일을 깜빡 잊고 커밋 안 했을 때
 여기서 잡힙니다.
 
-> CI 자체는 배포를 트리거하지 않습니다. Render 배포는 아래 §2의 GitHub 웹훅(`/webhook/github`)이,
-> Oracle 배포는 `deploy-test.yml`(테스트)·`deploy-prod.yml`(운영)이 담당하며, CI를 통과해야 배포합니다.
-> Render 운영 배포(웹훅)는 CI를 기다리지 않습니다.
+> CI 자체는 배포를 트리거하지 않습니다. 배포는 `deploy-test.yml`(테스트)·`deploy-prod.yml`(운영)이 담당하며, CI를 통과해야 배포합니다.
 
 ---
 
-## 2. 배포 트리거 (`app/backend/routers/deploy_webhook.py`)
+## 2. 배포 트리거 (GitHub Actions)
 
-GitHub Actions가 아니라, 이 저장소 자신이 노출하는 `POST /webhook/github`
-엔드포인트가 GitHub → 백엔드로 직접 웹훅을 받아 처리합니다. GitHub 저장소
-Settings → Webhooks에 이 URL이 등록되어 있어야 동작합니다.
-
-### push 이벤트 (`main` 브랜치 — Render 운영)
-
-`BRANCH_ENV_MAP`(`app/backend/routers/deploy_webhook.py`)이 `main` → 운영(`deep-me-v2`)만 매핑합니다.
-`develop`(테스트 서버)은 Oracle 워크플로(`deploy-test.yml`)가 배포하므로 이 웹훅은 건너뜁니다(#155). 그 외 브랜치도 무시됩니다.
-이 웹훅은 운영 Render 서버에서 돌기 때문에, #155가 운영(`main`)에 반영되기 전까지는 이전 코드가 `develop` push에도 Render 테스트 서비스를 배포합니다.
-문서(`docs/` 아래, 루트의 `*.md`)만 바꾼 push도 배포하지 않습니다(`is_docs_only_push`, 자세한 조건은 `DEPLOYMENT.md`).
-
-```
-GitHub main push
-    │
-    ▼
-POST /webhook/github  (X-GitHub-Event: push)
-    │  서명 검증 (GITHUB_WEBHOOK_SECRET, HMAC-SHA256)
-    │  branch가 BRANCH_ENV_MAP에 없으면 무시
-    │  문서만 바꾼 push면 무시(is_docs_only_push)
-    ▼
-Render Deploy Hook 호출 (RENDER_DEPLOY_HOOK_URL_PROD)
-    │
-    ├─ RENDER_API_KEY_PROD + RENDER_SERVICE_ID_PROD 설정된 경우
-    │     → 최대 10분간 10초 간격으로 배포 상태 폴링
-    │     → live/build_failed/update_failed/canceled/deactivated 감지
-    │     → 결과를 Discord로 알림 (성공/실패 + 배포 URL)
-    │
-    └─ 미설정인 경우
-          → 트리거만 하고 "트리거 완료" 알림만 전송 (실제 성공 여부는 Render 대시보드에서 확인해야 함)
-```
-
-### pull_request 이벤트 (`main`으로 merge)
-
-```
-PR이 main으로 merged
-    │
-    ▼
-POST /webhook/github  (X-GitHub-Event: pull_request, action=closed, merged=true, base=main)
-    │  서명 검증
-    ▼
-PR의 전체 커밋 목록을 GitHub API로 조회 (commits_url — GitHub API 호스트인지 검증, SSRF 방지)
-    │
-    ▼
-커밋 목록을 텍스트 파일로 만들어 Discord 채널에 첨부 전송
-```
-
-이 두 흐름은 완전히 분리되어 있습니다 — push 이벤트는 실제 배포를 트리거하고,
-pull_request 이벤트는 배포와 무관하게 "무엇이 merge됐는지" 기록만 남깁니다.
-
-### 관련 환경변수
-
-| 변수 | 용도 |
-|------|------|
-| `GITHUB_WEBHOOK_SECRET` | 웹훅 서명 검증. 서명이 맞지 않거나 이 값이 없으면 응답 전에 401로 거부한다(#168). 웹훅을 받는 서버(Render 운영)에만 둔다 |
-| `RENDER_DEPLOY_HOOK_URL_PROD` | Render Deploy Hook URL. 미설정 시 배포가 트리거되지 않고 실패 알림만 감 |
-| `RENDER_API_KEY_PROD`, `RENDER_SERVICE_ID_PROD` | 배포 상태 폴링용 (선택 — 없으면 트리거 성공만 확인) |
-| `DISCORD_WEBHOOK_URL_PROD` | 배포/PR 알림을 받을 채널. `DISCORD_ERROR_WEBHOOK_URL`(에러 로그용)과는 별개. 테스트 서버 배포 알림은 Actions Secret `DISCORD_WEBHOOK_URL_TEST`(아래) |
+운영·테스트 모두 Oracle Cloud VM이고 GitHub Actions가 배포합니다. 운영은 2026-12-23에 Render에서 옮겼습니다.
+예전에는 서버가 노출하던 GitHub 웹훅(`POST /webhook/github`)이 `main` push를 받아 Render에 배포하고, `main` 대상 PR 머지 때 운영 채널에
+커밋 목록을 알렸습니다. 이 라우터와 관련 env(`GITHUB_WEBHOOK_SECRET`, `RENDER_DEPLOY_HOOK_URL_PROD`, `RENDER_API_KEY_PROD`,
+`RENDER_SERVICE_ID_PROD`, `DISCORD_WEBHOOK_URL_PROD`)는 지웠습니다. PR 머지 알림은 없고, 운영 배포 알림의 "변경 내역"(아래)이 대신 남습니다.
 
 ### Oracle 테스트 서버 (`.github/workflows/deploy-test.yml`)
 
@@ -108,10 +53,9 @@ pull_request 이벤트는 배포와 무관하게 "무엇이 merge됐는지" 기�
 
 ### Oracle 운영 서버 (`.github/workflows/deploy-prod.yml`)
 
-운영을 옮길 Oracle Cloud VM(`https://api.deepme.site`)에 `main` push(문서만 바꾼 push 제외)와 수동 실행 때 배포합니다. 테스트와 같은 공용 워크플로(`deploy-oracle.yml`)로
+운영 Oracle Cloud VM(`https://api.deepme.site`)에 `main` push(문서만 바꾼 push 제외)와 수동 실행 때 배포합니다. 테스트와 같은 공용 워크플로(`deploy-oracle.yml`)로
 그 커밋의 `ci.yml`을 먼저 돌리고, 통과하면 VM의 배포 스크립트(`deploy/oracle-test/deploy.sh`, VM의 `/etc/deepme/deploy.conf`로 운영 값 사용)가 정확히 그 커밋을 배포합니다.
-전환 전에는 Render 운영과 함께 돌고 앱은 아직 이 주소를 쓰지 않습니다. 배포 키는 Secret `ORACLE_PROD_SSH_KEY`, 알림은 `DISCORD_WEBHOOK_URL_ORACLE_PROD`가 있을 때만 보냅니다
-(Render 운영 배포 알림과 같은 운영 채널, 라벨 `[운영·Oracle]`. 전환 전에는 `main` push마다 두 알림이 함께 감). 운영 알림에는 "변경 내역"을 붙입니다: 같은 워크플로가 마지막으로 성공한 배포의 커밋부터
+배포 키는 Secret `ORACLE_PROD_SSH_KEY`, 알림은 `DISCORD_WEBHOOK_URL_ORACLE_PROD`가 있을 때만 운영 채널로 보냅니다(라벨 `[운영]`, 테스트는 `[테스트]`). 운영 알림에는 "변경 내역"을 붙입니다: 같은 워크플로가 마지막으로 성공한 배포의 커밋부터
 이번 커밋까지의 커밋 제목(머지 커밋 제외, 제목 150자·전체 900자, 넘치면 "외 N건"). 성공한 배포가 없으면 배포 커밋의 첫 부모 이후입니다(`deploy/oracle-test/changes.jq`, #165).
 이 조회 때문에 공용 워크플로와 부르는 쪽(`deploy-test.yml`·`deploy-prod.yml`) 모두 `actions: read` 권한을 줍니다. 테스트 알림은 커밋 한 줄 그대로입니다. 구성은 `deploy/oracle-prod/README.md`.
 
@@ -119,8 +63,7 @@ pull_request 이벤트는 배포와 무관하게 "무엇이 merge됐는지" 기�
 
 ## 3. 배포 절차
 
-운영은 Render(`deep-me-v2`, `main` push로 배포, 문서만 바꾼 push는 제외)이고, 같은 `main` push로 Oracle 운영 VM(`deploy-prod.yml`, CI 통과 뒤)에도 배포합니다(전환 전 병행). 테스트는 Oracle VM(`develop` push, CI 통과 뒤)입니다.
-`render.yaml`에 남아 있는 테스트 서비스(`deep-me-v2-test`)는 #155가 운영(`main`)에 반영되면 웹훅이 더 이상 배포하지 않습니다(서비스 종료는 별도 결정).
+운영은 Oracle 운영 VM(`main` push, CI 통과 뒤), 테스트는 Oracle 테스트 VM(`develop` push, CI 통과 뒤)입니다. 문서만 바꾼 push는 배포하지 않습니다.
 `develop`이 스테이징 환경 역할을 겸합니다.
 
 실제 흐름 (CLAUDE.md 브랜치 전략과 결합):
@@ -131,11 +74,9 @@ pull_request 이벤트는 배포와 무관하게 "무엇이 merge됐는지" 기�
 3. `develop` → `main` PR 생성 → **`ci.yml`이 실행**되어 테스트 + 마이그레이션
    드리프트 검사를 통과해야 함 → 리뷰 필수(CLAUDE.md)
 4. PR을 `main`에 merge
-   - GitHub push 웹훅이 `/webhook/github`을 호출 → 프로덕션 서비스(`deep-me-v2`)로 Render Deploy Hook 트리거
-   - Render가 `preDeployCommand: alembic upgrade head` 실행 후 새 인스턴스 기동
-   - `healthCheckPath: /health/db`가 통과해야 트래픽 전환
-   - Discord로 배포 성공/실패 알림
-   - 동시에 PR 커밋 목록이 Discord에 별도로 기록됨
+   - `deploy-prod.yml`이 그 커밋의 CI를 돌리고, 통과하면 강제 명령 SSH로 VM 배포 스크립트 실행
+   - 코드 갱신 → 의존성 설치 → `alembic upgrade head`(소유자 계정) → `systemctl restart deepme-prod` → `/health/db` 확인
+   - Discord 운영 채널로 배포 성공/실패와 "변경 내역" 알림
 
 ---
 
@@ -145,11 +86,12 @@ pull_request 이벤트는 배포와 무관하게 "무엇이 merge됐는지" 기�
 
 ### 4.1 애플리케이션 코드 롤백
 
-옵션 A — **Render 대시보드에서 이전 배포로 수동 롤백** (가장 빠름, DB
-마이그레이션이 얽혀있지 않을 때만 안전):
-- Render 서비스 → Deploys 탭 → 이전 성공 배포 선택 → Rollback
+옵션 A — **VM에서 이전 커밋으로 직접 되돌리기** (가장 빠름, DB
+마이그레이션이 얽혀있지 않을 때만 안전). 배포 스크립트는 예전 커밋으로 가는 배포를 거부하므로
+옛 Actions 실행을 다시 돌려도 되돌아가지 않습니다. 절차는 `deploy/oracle-test/README.md` "실패했을 때"
+(운영은 이름만 `deepme-prod`, `deploy/oracle-prod/README.md` "되돌리기").
 
-옵션 B — **`main`에 revert 커밋을 push** (기록이 남고, 웹훅이 다시 정상
+옵션 B — **`main`에 revert 커밋을 push** (기록이 남고, `deploy-prod.yml`이 다시 정상
 배포 파이프라인을 태움):
 ```bash
 git revert <문제_커밋_SHA>

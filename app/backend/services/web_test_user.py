@@ -36,7 +36,7 @@ def resolve_emotion_user_id(db: Session, current_user: str | UUID | None) -> UUI
         except Exception:
             raise HTTPException(status_code=401, detail="invalid_token")
 
-    # 무인증 우회는 로컬/개발에서만 연다. Render 테스트 서비스도 열지 않는다 —
+    # 무인증 우회는 로컬/개발에서만 연다. 테스트 서버도 열지 않는다 —
     # 감정대화 웹테스트 페이지가 Google 로그인으로 토큰을 받아 접속하므로 필요 없고,
     # 열어 두면 누구나 공용 익명 유저로 테스트 DB를 읽고 쓸 수 있다.
     allow_web_test = os.getenv("EMOTION_NO_AUTH_WEB_TEST", "false").lower() == "true"
