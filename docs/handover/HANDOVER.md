@@ -31,7 +31,7 @@ Backend   : Python 3.x + FastAPI + SQLModel + PostgreSQL + Alembic
 LLM       : OpenAI / Anthropic Claude (환경변수로 전환 가능)
 Auth      : Google OAuth 2.0 + JWT (Access/Refresh Token 이중 구조)
 Frontend  : Flutter (Dart) 모바일 앱 — Android/iOS/Web, 별도 레포(DeepMe-frontend)
-Deploy    : Render (Web Service + PostgreSQL), GitHub 웹훅 기반 자동배포(운영/테스트 분리)
+Deploy    : Oracle Cloud VM(운영 api.deepme.site·테스트 api-test.deepme.site), GitHub Actions 자동배포(main→운영, develop→테스트)
 ```
 
 ---
@@ -65,7 +65,7 @@ Deep_me_V2/
 | [FRONTEND.md](./FRONTEND.md) | Flutter 프론트엔드 구조, 백엔드 연동 방식 |
 | [DEPLOYMENT.md](./DEPLOYMENT.md) | 배포 방법, 환경변수 전체 목록, 주의사항 |
 | [DEVELOPMENT_GUIDE.md](./DEVELOPMENT_GUIDE.md) | 로컬 개발환경 세팅, 테스트 실행 방법 |
-| [CI_CD.md](./CI_CD.md) | CI 파이프라인, 배포 트리거(웹훅), 롤백 방법 |
+| [CI_CD.md](./CI_CD.md) | CI 파이프라인, 배포 트리거(GitHub Actions), 롤백 방법 |
 | [COMMIT_HISTORY.md](./COMMIT_HISTORY.md) | 2026-05-10 시점 커밋 히스토리 스냅샷 (그 이후 변경 이력은 `git log` 참조) |
 
 ---
@@ -100,12 +100,12 @@ uvicorn app.main:app --reload
 ## 7. 인수인계 체크리스트
 
 - [ ] `.env` 파일의 운영 환경 키 전달 받기 (OPENAI_API_KEY, DATABASE_URL, JWT_SECRET_KEY, GOOGLE_CLIENT_ID 등)
-- [ ] Render 대시보드 계정 접근 권한 확인 (운영 `deep-me-v2`, 테스트 `deep-me-v2-test` 두 서비스)
+- [ ] Oracle 운영·테스트 VM 접속 권한 확인 (`deploy/oracle-prod/README.md`, `deploy/oracle-test/README.md`)
 - [ ] PostgreSQL DB 접속 정보 및 현재 마이그레이션 상태 확인 (`alembic current`)
 - [ ] 현재 운영 중인 LLM 모델 및 비용 현황 확인
-- [ ] Flutter 프론트엔드 개발 진행 상황 파악 (`FRONTEND.md` 6장 — API 엔드포인트가 코드에 하드코딩되어 있음에 유의)
+- [ ] Flutter 프론트엔드 개발 진행 상황 파악 (`FRONTEND.md` 6장)
 - [ ] 위험 감지 플래그 대응 프로세스 확인
-- [ ] GitHub 웹훅(`/webhook/github`) 및 관련 Render/Discord 환경변수 확인
+- [ ] GitHub Actions 배포 Secrets(`ORACLE_PROD_SSH_KEY`, `ORACLE_TEST_SSH_KEY`, Discord 알림) 확인
 
 ---
 
@@ -120,8 +120,8 @@ uvicorn app.main:app --reload
 | 테스트 커버리지 | ✅ 주요 서비스 단위 테스트 다수 (`tests/` 4개 서브패키지) |
 | 욕구카드 DB 연동 | ✅ 완성 (`need_card_result`/`need_card_score`/`user_need_selection`, 세션 종료 시 자동 생성) |
 | 만족도 평가 | ✅ 완성 (`PUT/GET /analyze/api/sessions/{id}/satisfaction`) |
-| 배포 자동화 | ✅ 완성 (GitHub 웹훅 → 운영/테스트 Render 서비스 분리 배포 + Discord 알림) |
-| 보안 정책 적용 | ✅ 완성 (프롬프트 API 제거, 테스트 계정 제거, JWT 기본값 제거, GitHub 웹훅 서명 검증) |
+| 배포 자동화 | ✅ 완성 (GitHub Actions → 운영/테스트 Oracle VM 분리 배포(CI 통과 뒤) + Discord 알림) |
+| 보안 정책 적용 | ✅ 완성 (프롬프트 API 제거, 테스트 계정 제거, JWT 기본값 제거) |
 
 ---
 
@@ -139,7 +139,7 @@ uvicorn app.main:app --reload
 
 3. **리프레시 토큰 재사용 감지**: 탈취된 토큰 재사용 시 해당 유저의 모든 세션이 무효화됩니다. 운영 중 갑작스러운 로그아웃 민원 발생 시 이 로직부터 확인하세요.
 
-4. **기존 DB 마이그레이션 주의**: 이미 운영 중인 DB에 마이그레이션을 적용할 때는 반드시 `alembic stamp`로 현재 상태를 먼저 찍은 후 `upgrade head`를 실행해야 합니다.
+4. **기존 DB 마이그레이션 주의**: 이미 운영 중인 DB에 마이그레이션을 적용할 때는 반드시 `alembic stamp`로 현재 상태를 먼저 찍은 후 `upgrade head`를 실행해야 합니다. stamp는 스키마를 맞추지 않으므로 그 DB에 `alembic check`로 모델과의 차이를 확인합니다(`DATABASE.md`, #195).
 
 5. **환경변수 `JWT_SECRET_KEY`/`JWT_REFRESH_SECRET`**: 미설정 시 서버 시작 자체가 실패합니다 (의도된 동작).
 

@@ -24,7 +24,6 @@ from app.backend.models import prompt_revision as _m_prompt_revision  # noqa: F4
 from app.backend.routers import emotion, auth, user, prompts
 from app.backend.routers.emotion_ws import ws_router as emotion_ws_router
 from app.backend.routers import health_llm
-from app.backend.routers import deploy_webhook
 from app.core.origins import allowed_origins
 from app.backend.routers import discord_interactions
 
@@ -63,7 +62,6 @@ app.include_router(emotion_ws_router)
 app.include_router(auth.auth_router)
 app.include_router(user.user_router)
 app.include_router(prompts.router)  # 테스트 런타임 전용 (그 외 404)
-app.include_router(deploy_webhook.router)
 app.include_router(discord_interactions.router)  # DISCORD_APP_PUBLIC_KEY 없으면 404
 
 
@@ -73,7 +71,7 @@ async def add_response_headers(request: Request, call_next) -> Response:
     ct = resp.headers.get("content-type", "")
     if ct.startswith("application/json") and "charset" not in ct.lower():
         resp.headers["content-type"] = "application/json; charset=utf-8"
-    # 운영·테스트 모두 HTTPS 앞단(Render·Caddy) 뒤에 있다. 브라우저는 HTTP 응답의 HSTS를 무시한다.
+    # 운영·테스트 모두 HTTPS 앞단(Caddy) 뒤에 있다. 브라우저는 HTTP 응답의 HSTS를 무시한다.
     resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     return resp

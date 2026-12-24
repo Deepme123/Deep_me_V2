@@ -263,7 +263,7 @@ def test_emit_sends_different_exceptions_from_same_logger_separately(monkeypatch
 
 def test_emit_posts_payload_with_runtime_env(monkeypatch):
     _use_sync_thread(monkeypatch)
-    monkeypatch.setenv("RENDER_SERVICE_ID", "srv-d9j0musm0tmc73a7ntv0")
+    monkeypatch.setenv("DEPLOY_ENV", "test")
     sent = []
     handler = logging_config.DiscordErrorHandler("http://example.invalid/webhook")
     monkeypatch.setattr(handler, "_post", lambda payload: sent.append(payload))

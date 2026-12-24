@@ -4,16 +4,17 @@
 
 ## 1. 배포 환경
 
-현재 운영은 **Render**, 테스트는 **Oracle Cloud VM**(`https://api-test.deepme.site`)입니다.
-테스트 서버 구성·배포·VM 설정은 `deploy/oracle-test/README.md`를 봅니다(운영 DB와 분리된 자체 Postgres).
+운영과 테스트 모두 **Oracle Cloud VM**입니다. 운영(`https://api.deepme.site`, 도쿄 ap-tokyo-1)은 2026-12-23에 Render에서 옮겼고,
+테스트는 `https://api-test.deepme.site`입니다(운영 DB와 분리된 자체 Postgres).
+구성·배포·VM 설정은 `deploy/oracle-prod/README.md`, `deploy/oracle-test/README.md`를 봅니다.
 
 | 항목 | 값 |
 |------|-----|
-| 플랫폼 | Render (Web Service) |
-| DB | Render PostgreSQL (또는 Neon) |
+| 플랫폼 | Oracle Cloud VM, systemd `deepme-prod`(테스트 `deepme-test`) |
+| DB | 같은 VM의 Postgres 17 |
 | 실행 명령 | `uvicorn app.main:app` |
-| 사전 배포 명령 | `alembic upgrade head` |
-| 기존 운영 도메인 | `https://deep-me-v1.onrender.com` |
+| 마이그레이션 | 배포 스크립트가 소유자 계정으로 `alembic upgrade head` |
+| 운영 도메인 | `https://api.deepme.site` |
 
 ---
 
@@ -118,9 +119,9 @@ GREETING_DELAY_MIN_SEC=1.0         # 연결 직후 서버가 인사 메시지를
 GREETING_DELAY_MAX_SEC=2.0         # 위 최대 대기(초)
 ACTIVITY_STEP_TYPE=activity_suggest   # 액티비티 제안 마커 스텝의 step_type 값
 CANCEL_CLOSE_STEP_TYPE=              # cancel_close 마커 스텝의 step_type 값 (close_policy.py 기본값 사용)
-EMOTION_NO_AUTH_WEB_TEST=false     # true면 토큰 없이도 웹 테스트용 익명 유저로 처리 허용 (APP_ENV가 development/local일 때만 실제로 동작함. Render 테스트 서비스도 예외 없음. 아래 APP_ENV 참조)
+EMOTION_NO_AUTH_WEB_TEST=false     # true면 토큰 없이도 웹 테스트용 익명 유저로 처리 허용 (APP_ENV가 development/local일 때만 실제로 동작함. 테스트 서버도 예외 없음. 아래 APP_ENV 참조)
 APP_ENV=production                 # development/local일 때만 EMOTION_NO_AUTH_WEB_TEST 우회가 활성화됨. 배포 환경에서는 절대 development/local로 두지 말 것
-DEPLOY_ENV=                        # Render 밖 서버의 배포 환경(test|prod). 값이 있으면 Render 서비스 ID/이름 판별보다 우선(runtime_env.py). Oracle 테스트 VM은 test
+DEPLOY_ENV=                        # 배포 서버의 배포 환경(test|prod, runtime_env.py). 운영 VM은 prod, 테스트 VM은 test. 로컬은 비워 둔다
 WEB_TEST_USER_EMAIL=webtest@local  # 위 옵션 켰을 때 사용할 익명 유저 이메일
 WEB_TEST_USER_NAME=Web Test User
 LEAK_GUARD_NGRAM=20                # 시스템 프롬프트 유출 방지 필터의 n-gram 크기
@@ -132,9 +133,9 @@ RATELIMIT_ENABLED=true             # false면 전체 레이트리밋 비활성 (
 ### 2.5 CORS
 
 ```env
-CORS_ALLOW_ORIGINS=https://deep-me-v1.onrender.com,http://localhost:3000,http://localhost:5173,https://bentleypark.github.io
+CORS_ALLOW_ORIGINS=http://localhost:3000,http://localhost:5173,https://bentleypark.github.io
 ```
-`https://bentleypark.github.io`는 감정대화 웹테스트 페이지(GitHub Pages)입니다. 이 값을 환경변수로 직접 지정하면 코드 기본값은 무시되므로 이 출처도 함께 넣어야 합니다.
+위는 코드 기본값(`app/core/origins.py`)이고, 운영·테스트 서버는 이 env로 출처를 지정합니다. `https://bentleypark.github.io`는 감정대화 웹테스트 페이지(GitHub Pages)입니다. 이 값을 환경변수로 직접 지정하면 코드 기본값은 무시되므로 이 출처도 함께 넣어야 합니다.
 
 운영 도메인이 변경되면 이 값을 업데이트해야 합니다.
 
@@ -147,33 +148,14 @@ DISCORD_ERROR_WEBHOOK_URL=   # 설정 시 ERROR 이상 로그를 해당 Discord 
 미설정 시 알림 없이 stdout 로깅만 동작(기존과 동일). 같은 로거+메시지는
 30초 내 중복 전송하지 않음(`app/backend/core/logging_config.py`).
 
-### 2.7 배포 웹훅 (Render 운영)
+### 2.7 배포
 
-`app/backend/routers/deploy_webhook.py`가 GitHub push 웹훅(`POST /webhook/github`)을
-받아 `main` 브랜치만 운영(PROD) Render 서비스로 배포를 트리거하고 Discord로 결과를 알린다.
-`develop`(테스트 서버)은 Oracle 워크플로(`deploy-test.yml`)가 배포하므로 이 웹훅은 건너뛴다(#155). GitHub는 브랜치 필터 없이 모든
-push 이벤트를 보내므로 웹훅 자체는 하나만 등록하면 되고, 브랜치별 라우팅은
-코드(`BRANCH_ENV_MAP`)에서 처리한다.
-push의 모든 커밋이 문서(`docs/` 아래, 저장소 루트의 `*.md`)만 바꿨으면 배포하지 않는다(`is_docs_only_push`, 알림도 없음).
-재배포가 무료 인스턴스를 재시작해 진행 중인 감정대화 연결을 끊기 때문이다. force push·브랜치 생성(이전 배포와의 차이가
-커밋 목록에 다 담기지 않음), 파일 정보가 없는 push, 커밋이 2048개(웹훅 commits 상한) 이상인 push는 배포한다.
-그래서 직전 배포가 실패했거나 직전 push의 웹훅이 전달되지 않았을 때(재시작 중인 서버가 받지 못함 등) 문서 커밋을 push해도
-다시 배포되지 않는다 — Render 대시보드에서 재배포하거나 GitHub 웹훅 설정의 Recent Deliveries에서 놓친 전달을 Redeliver한다.
-Render 대시보드의 자체 Auto-Deploy가 켜져 있으면 이 판단과 상관없이 Render가 배포하므로, 이 웹훅만 배포 경로여야 한다.
+운영은 `main` push → `.github/workflows/deploy-prod.yml` → 공용 `deploy-oracle.yml`(그 커밋의 CI 통과 확인) → 강제 명령 SSH →
+VM 배포 스크립트(코드 갱신·의존성·`alembic upgrade head`(소유자 계정)·재시작·health 확인)로 배포한다.
+테스트는 `develop` push → `deploy-test.yml` → `api-test.deepme.site`로 같은 구조다. 문서만 바뀐 push(`docs/**`, `**.md`)는 배포하지 않는다.
+배포 알림은 GitHub Actions 비밀값으로 보내며 서버 env가 아니다. 자세한 건 `docs/handover/CI_CD.md`, `deploy/oracle-prod/README.md`.
 
-```env
-GITHUB_WEBHOOK_SECRET=              # /webhook/github 서명(HMAC) 검증용. 없으면 웹훅 요청을 모두 거부(#168)
-
-RENDER_DEPLOY_HOOK_URL_PROD=        # 운영(deep-me-v2) Deploy Hook URL
-RENDER_API_KEY_PROD=                # 운영 배포 상태 폴링용 API 키
-RENDER_SERVICE_ID_PROD=             # 운영 서비스 ID
-DISCORD_WEBHOOK_URL_PROD=           # 운영 배포 알림 채널
-```
-
-`RENDER_API_KEY_*`/`RENDER_SERVICE_ID_*` 미설정 시 배포는 트리거만 하고
-Render 대시보드에서 상태를 직접 확인하라는 알림으로 대체된다.
-
-`develop` push는 이 웹훅이 건너뛴다(로그 `'develop' 브랜치 push — 파이프라인 건너뜀`, 알림 없음). 테스트 서버 배포 결과는 `deploy-test.yml`이 알린다.
+예전 GitHub 웹훅(`/webhook/github`)으로 Render에 배포하던 경로와 그 env(`GITHUB_WEBHOOK_SECRET`, `RENDER_*_PROD`, `DISCORD_WEBHOOK_URL_PROD`)는 지웠다.
 
 ---
 
@@ -191,8 +173,7 @@ Render 대시보드에서 상태를 직접 확인하라는 알림으로 대체�
 - [ ] `DATABASE_URL` 운영 DB 연결 문자열 설정
 - [ ] `OPENAI_API_KEY` (또는 `ANTHROPIC_API_KEY`) 유효한 키 설정
 - [ ] `CORS_ALLOW_ORIGINS` 운영 도메인 포함 확인
-- [ ] Render Pre-deploy Command: `alembic upgrade head` 설정 확인
-- [ ] 기존 DB의 경우 `alembic stamp` 상태 확인 후 적용
+- [ ] 기존 DB의 경우 `alembic stamp` 상태 확인 후 적용, 적용 뒤 그 DB에 `alembic check`(stamp는 스키마를 맞추지 않음, #195)
 
 ---
 
@@ -201,7 +182,7 @@ Render 대시보드에서 상태를 직접 확인하라는 알림으로 대체�
 | 항목 | 로컬 | 운영 |
 |------|------|------|
 | `SECURE_COOKIE` | false | true |
-| `DATABASE_URL` | localhost PostgreSQL(`docker compose`, 5433) | Render/Neon |
+| `DATABASE_URL` | localhost PostgreSQL(`docker compose`, 5433) | 같은 VM의 Postgres 17 |
 | `CORS_ALLOW_ORIGINS` | localhost 포함 | 운영 도메인만 |
 | `JWT_SECRET_KEY` | 개발용 (약한 키) | 강력한 랜덤 키 |
 | HTTPS | 없음 | 필수 |
@@ -225,41 +206,14 @@ LLM_PROVIDER=openai
 LLM_MODEL=gpt-5.4-mini-2026-03-17     # 예: gpt-6-luna → gpt-5.4-mini
 ```
 
-재배포 없이 환경변수만 변경하면 즉시 적용됩니다.
+코드 배포 없이 VM의 env 파일(운영 `/etc/deepme/prod.env`)만 고치고 서비스를 재시작하면(`sudo systemctl restart deepme-prod`) 적용됩니다. 앱은 시작할 때 env를 읽습니다.
 
 ---
 
-## 6. Render 배포 설정
+## 6. 헬스체크 URL
 
-저장소 루트의 `render.yaml`에 정의되어 있음. 기존에 대시보드로 수동 생성된 서비스는
-render.yaml을 추가해도 자동으로 반영되지 않으므로, Render 대시보드 → 서비스 →
-Settings에서 Pre-Deploy Command가 `alembic upgrade head`로 설정되어 있는지
-직접 확인해야 함(Blueprint로 재연결하면 render.yaml이 그대로 적용됨).
+배포 스크립트(`deploy/oracle-test/deploy.sh`)는 재시작 뒤 `/health/db`로 확인합니다.
 
-```yaml
-services:
-  - type: web
-    name: deep-me-v2
-    runtime: python
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
-    preDeployCommand: alembic upgrade head
-    healthCheckPath: /health/db
-
-  - type: web
-    name: deep-me-v2-test
-    runtime: python
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
-    preDeployCommand: alembic upgrade head
-    healthCheckPath: /health/db
-```
-
----
-
-## 7. 헬스체크 URL
-
-Render 서비스 헬스체크에 등록:
 
 ```
 GET /health

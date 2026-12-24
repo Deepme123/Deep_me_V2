@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Oracle 배포 결과를 Discord에 알린다(테스트·운영 워크플로 공용). 알림 실패는 배포 결과를 바꾸지 않는다(워크플로가 continue-on-error).
-# 형식은 운영 서버의 Render 배포 알림(app/backend/services/deploy_discord.py)과 같고, 설명 문장(description)은 성공·실패 모두 뺐다(실패 이유는 '오류' 칸).
+# 설명 문장(description)은 성공·실패 모두 뺐다(실패 이유는 '오류' 칸).
 # env: RESULT CI_RESULT DEPLOYED_SHA RUN_URL GH_TOKEN REPO ENV_LABEL DEPLOY_URL SERVICE DISCORD_WEBHOOK_URL CHANGES(true면 변경 내역, 운영만)
 set -euo pipefail
 
@@ -12,7 +12,7 @@ if [ "$CI_RESULT" != success ]; then
 fi
 message="확인 못 함"
 author="확인 못 함"
-# Render 알림처럼 커밋 메시지는 첫 줄, 작성자는 GitHub 계정 이름(없으면 git 이름). API가 실패하면 "확인 못 함"으로 둔다.
+# 커밋 메시지는 첫 줄, 작성자는 GitHub 계정 이름(없으면 git 이름). API가 실패하면 "확인 못 함"으로 둔다.
 if [ -n "$DEPLOYED_SHA" ] && commit_json=$(gh api "repos/$REPO/commits/$DEPLOYED_SHA" 2>/dev/null); then
   message=$(jq -r '.commit.message | split("\n")[0]' <<<"$commit_json")
   author=$(jq -r '.author.login // .commit.author.name' <<<"$commit_json")

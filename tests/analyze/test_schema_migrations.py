@@ -8,6 +8,8 @@ from uuid import uuid4
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 TMP_DIR = ROOT_DIR / ".tmp-alembic-tests"
+# 마이그레이션을 추가하면 이 값만 바꾼다.
+HEAD_REVISION = "0024_align_prod_schema"
 
 
 def _run_alembic(tmp_db: Path, revision: str) -> None:
@@ -90,7 +92,7 @@ def test_head_migration_includes_analysiscard():
             "user",
             "user_need_selection",
         ]
-        assert _alembic_version(tmp_db) == "0023_drop_usertask"
+        assert _alembic_version(tmp_db) == HEAD_REVISION
     finally:
         if tmp_db.exists():
             tmp_db.unlink()
@@ -145,7 +147,7 @@ def test_greeting_message_stat_migration_keeps_existing_table():
         finally:
             conn.close()
         assert rows == [(3, 7)]
-        assert _alembic_version(tmp_db) == "0023_drop_usertask"
+        assert _alembic_version(tmp_db) == HEAD_REVISION
     finally:
         if tmp_db.exists():
             tmp_db.unlink()
@@ -170,7 +172,7 @@ def test_drop_usertask_removes_existing_table():
         _run_alembic(tmp_db, "head")
 
         assert "usertask" not in _table_names(tmp_db)
-        assert _alembic_version(tmp_db) == "0023_drop_usertask"
+        assert _alembic_version(tmp_db) == HEAD_REVISION
     finally:
         if tmp_db.exists():
             tmp_db.unlink()
@@ -182,7 +184,7 @@ def test_drop_usertask_is_noop_without_table():
     try:
         _run_alembic(tmp_db, "head")
         assert "usertask" not in _table_names(tmp_db)
-        assert _alembic_version(tmp_db) == "0023_drop_usertask"
+        assert _alembic_version(tmp_db) == HEAD_REVISION
     finally:
         if tmp_db.exists():
             tmp_db.unlink()

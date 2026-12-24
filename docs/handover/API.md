@@ -86,8 +86,8 @@ Google Access 토큰으로 로그인합니다 (userinfo 엔드포인트 조회, 
 없으면 `401`입니다. 토큰이 있어도 계정이 없거나 탈퇴를 예약했으면 `401`입니다(#191 — 액세스 토큰 수명이
 길어 탈퇴 예약 뒤에도 다른 기기에 남은 토큰이 유효하므로). 다른 인증 API도 같고(`get_current_user`), 탈퇴 요청
 `DELETE /me`만 토큰만 보고 받습니다(재요청은 같은 예약 결과 200, 삭제가 끝난 계정은 404).
-이 폴백은 `APP_ENV`가 `development`/`local`일 때만 동작합니다. Render 테스트
-서비스에서도 동작하지 않습니다(감정대화 웹테스트 페이지는 Google 로그인으로 토큰을 받습니다).
+이 폴백은 `APP_ENV`가 `development`/`local`일 때만 동작합니다. 테스트
+서버(`DEPLOY_ENV=test`)에서도 동작하지 않습니다(감정대화 웹테스트 페이지는 Google 로그인으로 토큰을 받습니다).
 웹소켓(`/ws/emotion`)도 같은 함수로 사용자를 정하고, 계정 상태는 연결 뒤 따로 봅니다(아래 WebSocket 절, `4401`).
 
 ### `GET /emotion/sessions`
@@ -144,8 +144,8 @@ WebSocket 연결 주소: `ws://localhost:8000/ws/emotion`
 남의 세션, 없는 ID, UUID가 아닌 값, 사용자 턴이 0인 세션(첫 인사 전에 끊김)은 무시하고, 앞의 "연결 직후 자동 동작"처럼
 새 세션을 열고 인사를 보냅니다.
 한 세션의 턴은 한 번에 하나만 돕니다(이전 연결이 아직 처리 중인 턴과 새 연결의 턴이 겹쳐 `step_order`가 충돌하지 않게).
-잠금은 서버가 프로세스 하나로 돈다는 전제에 기댑니다. `render.yaml` startCommand에는 `--workers`가 없지만, Render 대시보드의
-Start Command나 `WEB_CONCURRENCY`로 워커를 늘리면 재연결이 다른 프로세스로 가 잠금이 듣지 않으므로 그때는 DB 기반 잠금으로 바꿔야 합니다.
+잠금은 서버가 프로세스 하나로 돈다는 전제에 기댑니다. 운영 VM은 uvicorn 프로세스 하나로 돌지만(`deploy/oracle-prod/README.md`),
+워커를 늘리면 재연결이 다른 프로세스로 가 잠금이 듣지 않으므로 그때는 DB 기반 잠금으로 바꿔야 합니다.
 
 ---
 
@@ -460,23 +460,11 @@ UI 렌더링 메타데이터 + 개인화 서술(reflection_message)을 반환합
 
 ---
 
-## 7. GitHub 배포 웹훅 (`/webhook/github`)
-
-### `POST /webhook/github`
-
-GitHub push/PR merge 이벤트를 받아 Render 배포를 트리거하고 Discord로 결과를
-알립니다. `main` push → 운영(PROD) 배포(문서만 바꾼 push는 배포하지 않음, `DEPLOYMENT.md` 참조. `develop`은 Oracle 워크플로가 배포, #155),
-`main`으로 merge된 PR → 운영 채널로 커밋 기록 파일 전송. `X-Hub-Signature-256` HMAC 서명이
-`GITHUB_WEBHOOK_SECRET`으로 맞아야 처리하고, 아니면(값이 없는 서버 포함) 401로 거부합니다(`ping` 제외). 자세한
-환경변수는 `DEPLOYMENT.md` 참조.
-
----
-
-## 8. 프롬프트 연구 API (`/prompts`, 테스트 런타임 전용)
+## 7. 프롬프트 연구 API (`/prompts`, 테스트 런타임 전용)
 
 감정대화 시스템 프롬프트(`system`)와 태스크 추천 프롬프트(`task`)를 조회·수정합니다
 (`app/backend/routers/prompts.py`). **인증이 없으므로** 테스트 런타임
-(Render 테스트 서비스 `Deep_me_test_server`/`srv-d9j0musm0tmc73a7ntv0` 또는
+(`DEPLOY_ENV=test` 서버 또는
 `APP_ENV=development/local`, `app/backend/core/runtime_env.py`)에서만
 동작하고, 그 외(운영 서버 포함)에서는 모든 경로가 `404`입니다. 저장한 프롬프트는
 `promptrevision` 테이블에 이력으로 쌓이고(조회 API는 없음, #176) 저장 즉시 다음 대화부터 적용되며,
@@ -504,7 +492,7 @@ GitHub push/PR merge 이벤트를 받아 Render 배포를 트리거하고 Discor
 
 ---
 
-## 9. 공통 에러 응답
+## 8. 공통 에러 응답
 
 ```json
 { "detail": "에러 메시지" }

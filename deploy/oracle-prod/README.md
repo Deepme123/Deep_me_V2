@@ -2,7 +2,7 @@
 
 `main` push(문서만 바꾼 push 제외) 때 `.github/workflows/deploy-prod.yml`이 공용 워크플로 `deploy-oracle.yml`로
 그 커밋의 CI를 먼저 돌리고, 통과하면 VM의 배포 스크립트로 **정확히 그 커밋**을 배포한다. 테스트 서버와 같은 구조다(`deploy/oracle-test/README.md`).
-전환 전에는 Render 운영과 함께 돈다. 앱은 아직 이 주소를 쓰지 않고, 데이터는 Render DB 복사본이다(복사 시점은 `CUTOVER.md` "지금 상태" 표).
+2026-12-23 23시대(KST)에 Render에서 이 VM으로 운영을 옮겼다(되돌리지 않기로 2026-12-24 결정). 앱(빌드 26)·정식 웹(deepme.site)이 이 주소를 부른다.
 
 | 항목 | 값 |
 |---|---|
@@ -16,7 +16,7 @@
 
 - VM별 값은 `/etc/deepme/deploy.conf`(root:root 644, 예시는 이 폴더의 `deploy.conf`). 공용 `deploy/oracle-test/deploy.sh`가 읽는다.
 - 배포 스크립트 `/usr/local/sbin/deepme-prod-deploy`, 배포 사용자 `deploy`(강제 명령 키 + 그 스크립트만 sudo). 설치 방법은 테스트 서버 README와 같고 이름만 `prod`.
-- 레포 Secrets: `ORACLE_PROD_SSH_KEY`. Discord 알림은 `DISCORD_WEBHOOK_URL_ORACLE_PROD`가 있을 때만 보낸다. Render 운영 배포 알림과 같은 운영 채널로 보낸다(2026-12-16). 전환 전에는 `main` push마다 Render 알림과 `[운영·Oracle]` 알림이 함께 간다. 운영 알림에는 직전 성공 배포 이후 커밋 제목(머지 커밋 제외)을 "변경 내역"으로 붙인다(`deploy/oracle-test/changes.jq`, #165).
+- 레포 Secrets: `ORACLE_PROD_SSH_KEY`. Discord 알림은 `DISCORD_WEBHOOK_URL_ORACLE_PROD`가 있을 때만 운영 채널로 보낸다(라벨 `[운영]`). 운영 알림에는 직전 성공 배포 이후 커밋 제목(머지 커밋 제외)을 "변경 내역"으로 붙인다(`deploy/oracle-test/changes.jq`, #165).
 - VM 호스트 키는 `known_hosts`에 고정했다. VM을 다시 만들면 `ssh-keyscan -t ed25519 api.deepme.site`로 갱신한다.
 
 ## DB 계정
@@ -61,10 +61,30 @@
   - 정책 `deepme-prod-backup`: 그 동적 그룹이 이 버킷에 `OBJECT_CREATE`·`OBJECT_INSPECT`만, 버킷은 `read`. VM은 지우기·덮어쓰기·내려받기를 못 해서 VM이 털려도 바깥 백업은 지울 수 없다(인스턴스 주체로 실측, 거부는 404로 온다).
   - 버킷 수명주기 규칙 `delete-after-30d`(30일 뒤 삭제)와, 그 규칙을 서비스가 실행하게 하는 정책 `objectstorage-lifecycle`(`objectstorage-ap-tokyo-1`에 조회·삭제 권한).
 - 보관: VM 안 14일, 버킷 30일. 버킷은 같은 리전(도쿄)이라 리전 전체 장애에는 대비하지 않는다.
-- **전환 전에는 지금 운영인 Render DB도 같이 받는다**(Render 쪽 자동 백업이 확인되지 않음). Oracle DB 단계와 따로 돌아 한쪽이 실패해도 다른 쪽은 받고, 하나라도 실패하면 알림이 간다. 같은 스크립트가 `render-deepme-*.dump.age`로 VM에 14일, 버킷 `render/` 아래 30일 둔다.
-  접속 정보는 `/etc/deepme/render-db.env`(`PGHOST`·`PGPORT`·`PGUSER`·`PGDATABASE`·`PGSSLMODE=require`)와 `/etc/deepme/render-db.pgpass`(둘 다 root 600)이고,
-  비밀번호가 명령줄에 보이지 않게 libpq 환경변수·pgpass로 넘긴다. Render DB 비밀번호를 바꾸면 pgpass를 고친다(백업이 실패하면 알림이 온다).
-  전환하면 두 파일을 지운다(파일이 없으면 이 단계는 건너뜀). 2026-12-16 버킷의 Render 백업을 받아 Postgres 17에 복원 확인(사용자 95·세션 961·`0022`).
+- Render DB 백업 단계는 전환 뒤 지웠다(Render DB는 2026-12-23부터 읽기 전용이고 서버 담당이 종료할 예정). VM의 Render 접속 정보(`/etc/deepme/render-db.env`·`render-db.pgpass`)는 2026-12-24에 지웠다.
+  백업·알림 스크립트는 VM에 손으로 설치하는 파일이라, 이 저장소에서 바꾸면 VM에 다시 설치해야 반영된다:
+  ```bash
+  sudo install -m 755 -o root -g root deepme-backup.sh /usr/local/sbin/deepme-backup
+  sudo install -m 755 -o root -g root deepme-alert.sh /usr/local/sbin/deepme-alert
+  ```
+  다시 설치한 뒤에는 정리가 접두사와 관계없어져, 전에 받아 둔 `render-deepme-*.dump.age`도 VM 안에서 14일 뒤 지워진다(장기 보관본은 관리자 PC).
+
+## 스키마 차이 검사
+
+CI의 `alembic check`는 빈 DB에 마이그레이션을 처음부터 적용해 비교하므로, 운영 DB가 모델과 달라져도(stamp로 시작한 DB, 수동 수정, 중간에 실패한 배포) 보지 못한다(#195).
+그래서 운영 DB를 직접 검사한다(#197).
+
+- `deepme-schema-check.service`: 조회 계정(`deepme_readonly`)으로 배포된 코드 기준 `alembic check`. 다르거나 DB가 head가 아니면 실패로 끝나 `deepme-alert`가 오류 채널에 알린다. 차이 목록은 `journalctl -u deepme-schema-check`(스키마 이름만, 데이터 없음).
+- `deepme-schema-check.timer`: 매일 06:00 KST(21:00 UTC, 백업 뒤).
+- 배포 스크립트가 재시작·health 확인 뒤 이 서비스를 기다리지 않고 시작한다(유닛이 설치된 VM에서만). 배포 결과는 바꾸지 않는다 — 지금은 알림만 하고, 알림 없이 1~2주 지나면 배포를 막을지 정한다.
+- 설치(#195의 0024가 운영에 적용돼 차이가 0건이 된 뒤. 그 전에 켜면 매일 알림이 온다):
+  ```bash
+  sudo install -m 755 -o root -g root deepme-schema-check.sh /usr/local/sbin/deepme-schema-check
+  sudo install -m 644 deepme-schema-check.service deepme-schema-check.timer /etc/systemd/system/
+  sudo systemctl daemon-reload && sudo systemctl enable --now deepme-schema-check.timer
+  sudo systemctl start deepme-schema-check.service && systemctl status deepme-schema-check --no-pager   # 0건이면 성공으로 끝남
+  ```
+  배포 스크립트(`deploy/oracle-test/deploy.sh`)도 바뀌었으므로 VM의 `/usr/local/sbin/deepme-prod-deploy`·`deepme-test-deploy`를 다시 설치한다(`deploy/oracle-test/README.md`).
 
 ## 로그
 
@@ -91,9 +111,8 @@
 
 - 회수 방지 타이머(`deepme-keepalive.timer`, 테스트 서버와 같은 파일), journald 1GB·30일
 - iptables 80·443 허용(`netfilter-persistent save`)
-- env: `DEPLOY_ENV=prod`. 오류 알림(`DISCORD_ERROR_WEBHOOK_URL`)은 2026-12-16에 넣었다(이 VM에서 난 오류만 가므로 Render와 겹치지 않음. 제목 라벨은 Render와 같은 `[운영 서버]`). 탈퇴 알림(`DISCORD_DELETION_WEBHOOK_URL`)은 2026-12-17에 넣었다. 복사본 DB에 탈퇴 예약이 있으면 Render와 같은 알림이 두 번 갈 수 있어, Render DB를 다시 복원할 때마다 복원한 DB의 대기 예약을 세어 0이 아니면 뺀다(`CUTOVER.md` 리허설 항목). 2026-12-17·12-19(리허설 복원) 모두 0건이라 넣어 둔 상태다.
-  이 VM에서 일어난 탈퇴(웹 프리뷰로 운영 서버를 시험할 때 등)도 Render와 같은 `[운영 서버]` 라벨로 같은 채널에 가므로 알림만으로는 구분되지 않는다.
-  탈퇴 처리 스케줄러는 끌 수 없어 켜져 있지만 복사본 DB에서만 돈다.
+- env: `DEPLOY_ENV=prod`. 오류 알림(`DISCORD_ERROR_WEBHOOK_URL`, 제목 라벨 `[운영 서버]`)은 2026-12-16에, 탈퇴 알림(`DISCORD_DELETION_WEBHOOK_URL`)은 2026-12-17에 넣었다.
+- 장애 알림(`deepme-alert.sh`) 제목은 `🔴 [운영] <유닛> 실패`.
 
 ## 전환
 
