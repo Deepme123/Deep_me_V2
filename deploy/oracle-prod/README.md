@@ -69,6 +69,23 @@
   ```
   다시 설치한 뒤에는 정리가 접두사와 관계없어져, 전에 받아 둔 `render-deepme-*.dump.age`도 VM 안에서 14일 뒤 지워진다(장기 보관본은 관리자 PC).
 
+## 스키마 차이 검사
+
+CI의 `alembic check`는 빈 DB에 마이그레이션을 처음부터 적용해 비교하므로, 운영 DB가 모델과 달라져도(stamp로 시작한 DB, 수동 수정, 중간에 실패한 배포) 보지 못한다(#195).
+그래서 운영 DB를 직접 검사한다(#197).
+
+- `deepme-schema-check.service`: 조회 계정(`deepme_readonly`)으로 배포된 코드 기준 `alembic check`. 다르거나 DB가 head가 아니면 실패로 끝나 `deepme-alert`가 오류 채널에 알린다. 차이 목록은 `journalctl -u deepme-schema-check`(스키마 이름만, 데이터 없음).
+- `deepme-schema-check.timer`: 매일 06:00 KST(21:00 UTC, 백업 뒤).
+- 배포 스크립트가 재시작·health 확인 뒤 이 서비스를 기다리지 않고 시작한다(유닛이 설치된 VM에서만). 배포 결과는 바꾸지 않는다 — 지금은 알림만 하고, 알림 없이 1~2주 지나면 배포를 막을지 정한다.
+- 설치(#195의 0024가 운영에 적용돼 차이가 0건이 된 뒤. 그 전에 켜면 매일 알림이 온다):
+  ```bash
+  sudo install -m 755 -o root -g root deepme-schema-check.sh /usr/local/sbin/deepme-schema-check
+  sudo install -m 644 deepme-schema-check.service deepme-schema-check.timer /etc/systemd/system/
+  sudo systemctl daemon-reload && sudo systemctl enable --now deepme-schema-check.timer
+  sudo systemctl start deepme-schema-check.service && systemctl status deepme-schema-check --no-pager   # 0건이면 성공으로 끝남
+  ```
+  배포 스크립트(`deploy/oracle-test/deploy.sh`)도 바뀌었으므로 VM의 `/usr/local/sbin/deepme-prod-deploy`·`deepme-test-deploy`를 다시 설치한다(`deploy/oracle-test/README.md`).
+
 ## 로그
 
 - VM 안: journald 1GB·30일(`journalctl -u deepme-prod`).
