@@ -74,6 +74,14 @@ systemctl restart "$SERVICE"
 for _ in $(seq 1 30); do
   if curl -fs -m 5 http://127.0.0.1:8000/health/db >/dev/null 2>&1; then
     echo "배포 완료: /health/db 정상"
+    # 스키마 차이 검사(#197). 운영 VM에만 설치돼 있고, 기다리지 않으며 배포 결과를 바꾸지 않는다(다르면 Discord 알림).
+    if systemctl cat deepme-schema-check.service >/dev/null 2>&1; then
+      if systemctl start --no-block deepme-schema-check.service; then
+        echo "스키마 검사 시작(결과는 차이가 있을 때만 오류 채널 알림)"
+      else
+        echo "스키마 검사를 시작하지 못함(배포는 성공). VM에서 'systemctl status deepme-schema-check'로 확인하세요."
+      fi
+    fi
     exit 0
   fi
   sleep 2
