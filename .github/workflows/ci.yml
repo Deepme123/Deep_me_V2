@@ -133,6 +133,12 @@ jobs:
       - name: Check for model/migration drift
         run: alembic check
 
+      # 빈 DB에서는 0024(#195)가 아무것도 안 하므로, 운영 DB의 차이를 재현해 0024가 실제로 맞추는지 본다.
+      - name: Check 0024 aligns stamped production-like schema
+        env:
+          ALEMBIC_PG_DRIFT_TEST: "1"
+        run: python -m pytest -q tests/analyze/test_schema_migrations_postgres.py
+
   # 운영 서버 외부 감시 Cloudflare Worker(workers/health-cron). 의존성 없는 JS라 러너 기본 node만 쓴다.
   health-cron:
     runs-on: ubuntu-latest

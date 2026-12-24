@@ -139,7 +139,7 @@ uvicorn app.main:app --reload
 
 3. **리프레시 토큰 재사용 감지**: 탈취된 토큰 재사용 시 해당 유저의 모든 세션이 무효화됩니다. 운영 중 갑작스러운 로그아웃 민원 발생 시 이 로직부터 확인하세요.
 
-4. **기존 DB 마이그레이션 주의**: 이미 운영 중인 DB에 마이그레이션을 적용할 때는 반드시 `alembic stamp`로 현재 상태를 먼저 찍은 후 `upgrade head`를 실행해야 합니다.
+4. **기존 DB 마이그레이션 주의**: 이미 운영 중인 DB에 마이그레이션을 적용할 때는 반드시 `alembic stamp`로 현재 상태를 먼저 찍은 후 `upgrade head`를 실행해야 합니다. stamp는 스키마를 맞추지 않으므로 그 DB에 `alembic check`로 모델과의 차이를 확인합니다(`DATABASE.md`, #195).
 
 5. **환경변수 `JWT_SECRET_KEY`/`JWT_REFRESH_SECRET`**: 미설정 시 서버 시작 자체가 실패합니다 (의도된 동작).
 
