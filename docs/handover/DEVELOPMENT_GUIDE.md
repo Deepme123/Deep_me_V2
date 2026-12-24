@@ -6,7 +6,7 @@
 
 | 항목 | 버전 |
 |------|------|
-| Python | 3.13(운영·CI·Oracle 테스트 서버와 같음. 레포 루트 `.python-version`은 Render가 운영 버전으로 읽으므로 두지 않음) |
+| Python | 3.13(운영·CI·테스트 서버와 같음. 레포 루트 `.python-version`은 두지 않음(`.gitignore`로 막음 — Render 운영 시절 Render가 운영 버전으로 읽었기 때문)) |
 | PostgreSQL | 16(`docker compose`의 개발 DB, CI·Oracle 테스트 서버와 같음) |
 | Docker | 개발 DB 실행용 |
 | Flutter SDK | 3.0+ (프론트엔드, `frontend/` 별도 레포 — FRONTEND.md 참조) |
@@ -132,7 +132,6 @@ tests/
 ├── test_health_llm_rate_limit.py
 ├── backend/
 │   ├── test_close_policy_filter.py          # [[CONFIRM_CLOSE]] 스트리밍 감지 필터
-│   ├── test_deploy_webhook.py               # GitHub 웹훅 → Render 배포 파이프라인
 │   ├── test_emotion_sessions_list.py        # GET /emotion/sessions 필터링
 │   ├── test_emotion_ws_analysis_trigger.py  # WS 분석 트리거
 │   ├── test_emotion_ws_auth.py              # WS 인증

@@ -1,8 +1,7 @@
 """회원탈퇴 예약/삭제 완료 Discord 알림.
 
 탈퇴 로직(schedule_account_deletion / sweep_due_account_deletions)은 동기 코드라
-async인 deploy_discord._send_discord를 못 쓴다 — logging_config.DiscordErrorHandler와
-같은 방식으로 백그라운드 스레드에서 httpx.Client로 전송한다.
+logging_config.DiscordErrorHandler와 같은 방식으로 백그라운드 스레드에서 httpx.Client로 전송한다.
 
 알림 실패가 탈퇴 로직에 영향을 주면 안 되므로 이 모듈의 공개 함수는 절대 예외를
 올리지 않는다. 개인정보 보호를 위해 이메일/이름은 알림에 싣지 않고 user_id와 탈퇴
@@ -21,9 +20,26 @@ from uuid import UUID
 import httpx
 
 from app.backend.core.runtime_env import runtime_env_label
-from app.backend.services.deploy_notify_utils import _handle_http_error
 
 logger = logging.getLogger(__name__)
+
+
+def _handle_http_error(e: Exception) -> str:
+    if isinstance(e, httpx.HTTPStatusError):
+        code = e.response.status_code
+        msgs = {
+            401: "인증 실패 — API 키 확인",
+            403: "권한 없음 — 토큰 권한 범위 확인",
+            404: "리소스 없음 — 웹훅 URL 확인",
+            429: "Rate limit 초과 — 잠시 후 재시도",
+        }
+        return f"Error {code}: {msgs.get(code, e.response.text[:200])}"
+    if isinstance(e, httpx.TimeoutException):
+        return "Error: 요청 타임아웃"
+    if isinstance(e, httpx.ConnectError):
+        return "Error: 연결 실패"
+    return f"Error: {type(e).__name__}: {e}"
+
 
 _TIMEOUT_SEC = 10
 _FOOTER = {"text": "Deep Me Account Bot"}
@@ -35,7 +51,7 @@ def _webhook_url() -> str:
 
 
 def _env_label() -> str:
-    # 오류 알림과 같은 기준(DEPLOY_ENV → Render 서비스 ID/이름)으로 [운영 서버]·[테스트 서버]를 붙인다.
+    # 오류 알림과 같은 기준(DEPLOY_ENV)으로 [운영 서버]·[테스트 서버]를 붙인다.
     return runtime_env_label()
 
 

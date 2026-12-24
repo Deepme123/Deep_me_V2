@@ -18,7 +18,7 @@
 | **LLM** | OpenAI / Anthropic Claude (`LLM_PROVIDER`로 전환). 모델은 `LLM_MODEL`, 없으면 코드 기본값 `gpt-6-luna`(`app/core/llm_settings.py`). OpenAI 응답 실패 시 예비 모델 `LLM_BACKUP_MODELS`(없으면 `DEFAULT_LLM_BACKUP_MODELS` = `gpt-6-luna,gpt-5.4-mini-2026-03-17`, OpenAI 프로바이더만) |
 | **Auth** | Google OAuth 2.0 + JWT (Access/Refresh Token 이중 구조) |
 | **Frontend** | Flutter 앱·웹(별도 레포, [docs/handover/FRONTEND.md](docs/handover/FRONTEND.md)) |
-| **Deploy** | 운영: Render(Web Service + PostgreSQL, `main` push 웹훅). 테스트: Oracle Cloud VM(`develop` push, GitHub Actions). Render 테스트 서비스로의 `develop` push 웹훅 배포는 #155에서 뺐고, 운영(`main`)에 반영되면 멈춤 |
+| **Deploy** | Oracle Cloud VM, GitHub Actions. 운영 `api.deepme.site`(`main` push), 테스트 `api-test.deepme.site`(`develop` push). 운영은 2026-12-23에 Render에서 옮김 |
 
 ## 서비스 구조
 
@@ -57,7 +57,7 @@ Deep_me_V2/
 ## 요구 사항
 
 - Python 3.13(운영·CI·Oracle 테스트 서버와 같은 버전)
-  - 레포 루트에 `.python-version`을 두지 않는다. Render가 그 파일로 운영 Python 버전을 바꾼다(`.gitignore`로 막음)
+  - 레포 루트에 `.python-version`을 두지 않는다(`.gitignore`로 막음). Render 운영 시절 Render가 그 파일로 운영 Python 버전을 바꿨기 때문이다
 - uv(권장) 또는 pip
 - Docker(개발용 Postgres 16, `docker-compose.yml`)
 - 루트 `.env` 파일
@@ -182,21 +182,14 @@ pytest --cov=app --cov-report=term-missing
 
 | 환경 | 대상 | 배포 경로 |
 |------|------|-----------|
-| 운영 | Render(`deep-me-v1.onrender.com`) | `main` push → GitHub 웹훅(`/webhook/github`) → Render Deploy Hook |
+| 운영 | Oracle Cloud VM(`api.deepme.site`, 도쿄) | `main` push → `deploy-prod.yml`(CI 통과 뒤 SSH 배포), [deploy/oracle-prod/README.md](deploy/oracle-prod/README.md) |
 | 테스트 | Oracle Cloud VM(`api-test.deepme.site`) | `develop` push → `deploy-test.yml`(CI 통과 뒤 SSH 배포), [deploy/oracle-test/README.md](deploy/oracle-test/README.md) |
-| 테스트(이전) | Render 테스트 서비스(`deep-me-v2-test`) | `develop` push → 같은 GitHub 웹훅(CI와 무관). #155가 운영(`main`)에 반영되면 더 이상 배포하지 않음 |
 
-운영 Render 서비스 설정:
-
-| 항목 | 값 |
-|------|-----|
-| 실행 명령 | `uvicorn app.main:app` |
-| 사전 배포 | `alembic upgrade head` |
-| DB | Render PostgreSQL |
+문서만 바뀐 push(`docs/**`, `**.md`)는 배포하지 않습니다. VM 배포 스크립트가 코드 갱신·의존성 설치·`alembic upgrade head`(소유자 계정)·재시작·health 확인을 합니다.
+운영은 2026-12-23에 Render에서 옮겼고, Render 서비스와 DB(2026-12-23부터 읽기 전용)는 종료할 예정입니다.
+운영 DB는 VM의 `deepme-backup.timer`가 매일 05:30 KST에 암호화해 VM 안에 14일, 같은 리전의 Object Storage 버킷에 30일 보관합니다.
 
 전체 환경변수 목록과 배포 절차는 [docs/handover/DEPLOYMENT.md](docs/handover/DEPLOYMENT.md), CI와 배포 트리거는 [docs/handover/CI_CD.md](docs/handover/CI_CD.md)를 참조하세요.
-
-운영을 옮길 Oracle Cloud VM(`api.deepme.site`)이 준비돼 있습니다. `main` push(문서만 바꾼 push 제외) 때 `deploy-prod.yml`이 CI를 거쳐 배포합니다. DB는 VM의 `deepme-backup.timer`가 매일 05:30 KST에 암호화해 VM 안에 14일, 같은 리전의 Object Storage 버킷에 30일 보관합니다. 전환 전에는 Render 운영과 함께 돌며 앱은 아직 이 주소를 쓰지 않습니다([deploy/oracle-prod/README.md](deploy/oracle-prod/README.md)).
 
 ## 문서
 

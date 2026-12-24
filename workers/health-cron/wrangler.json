@@ -9,7 +9,7 @@
     ]
   },
   "vars": {
-    "TARGETS": "[{\"label\":\"Oracle 운영\",\"url\":\"https://api.deepme.site/health/db\"}]"
+    "TARGETS": "[{\"label\":\"운영\",\"url\":\"https://api.deepme.site/health/db\"}]"
   },
   "observability": {
     "enabled": true

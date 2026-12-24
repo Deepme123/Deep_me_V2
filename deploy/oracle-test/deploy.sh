@@ -57,7 +57,7 @@ echo "DEPLOYED_SHA=$(as_app git -C "$APP_DIR" rev-parse HEAD)"
 
 as_app "$VENV/bin/pip" install --quiet --disable-pip-version-check -r "$APP_DIR/requirements.txt"
 
-# Render의 preDeployCommand와 같은 자리. 실패하면 이전 프로세스가 그대로 떠 있다.
+# 앱 재시작 전에 마이그레이션한다. 실패하면 이전 프로세스가 그대로 떠 있다.
 # 서비스와 같은 방식(EnvironmentFile)으로 환경변수를 읽고, 출력은 VM 저널에만 남긴다.
 # 마이그레이션 오류에는 행 값·접속 문자열이 섞일 수 있는데 Actions 로그는 공개된다.
 if ! systemd-run --quiet --wait --collect --unit="${SERVICE}-migrate" \
