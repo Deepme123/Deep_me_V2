@@ -264,7 +264,7 @@ sqlalchemy.exc.OperationalError: could not connect to server
 sqlalchemy.exc.ProgrammingError: table "user" already exists
 ```
 → 이미 테이블이 있는 DB에 `upgrade head`를 실행한 경우  
-→ 해결: `alembic stamp <version>` 후 `alembic upgrade head`
+→ 해결: `alembic stamp <version>` 후 `alembic upgrade head`. stamp는 버전만 기록하므로 그 DB에 `alembic check`로 차이를 확인한다(#195)
 
 ---
 

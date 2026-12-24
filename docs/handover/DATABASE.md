@@ -248,7 +248,8 @@ alembic/
     ├── 0020_add_greeting_message_stat.py           # greetingmessagestat 테이블 추가 (원래 0015, 운영 체인에 맞춰 끝으로 이동)
     ├── 0021_add_prompt_revision.py                 # promptrevision 테이블 추가 (테스트 서버 프롬프트 연구용)
     ├── 0022_emotionsession_flow_state.py           # emotionsession.flow_state 칼럼 추가 (대화 흐름 상태)
-    └── 0023_drop_usertask.py                       # usertask 삭제 (마이그레이션 밖에서 생긴 빈 테이블, IF EXISTS)
+    ├── 0023_drop_usertask.py                       # usertask 삭제 (마이그레이션 밖에서 생긴 빈 테이블, IF EXISTS)
+    └── 0024_align_prod_schema.py                   # stamp로 시작한 운영 DB를 0001과 맞춤(고아 세션 삭제, 외래 키·CASCADE·유니크 제약, 인덱스). 이미 맞는 DB는 바꾸지 않고 SQLite는 건너뜀(#195)
 ```
 
 ### 4.2 마이그레이션 명령어
@@ -272,6 +273,9 @@ alembic upgrade head
 
 > ⚠️ 이미 테이블이 존재하는 DB에서 `alembic upgrade head`를 바로 실행하면
 > "table already exists" 오류가 발생합니다. 반드시 `stamp` 먼저 실행하세요.
+>
+> stamp는 버전만 기록하고 스키마를 맞추지 않는다. 그 DB에 `alembic check`를 돌려 모델과의 차이를 확인한다
+> (CI의 `alembic check`는 빈 DB에 처음부터 적용해 비교하므로 이 차이를 보지 못한다). 운영 DB가 이렇게 0001과 달라 0024로 맞춘다(#195).
 
 **새 마이그레이션 파일 생성:**
 ```bash

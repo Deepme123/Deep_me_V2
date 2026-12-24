@@ -173,7 +173,7 @@ VM 배포 스크립트(코드 갱신·의존성·`alembic upgrade head`(소유�
 - [ ] `DATABASE_URL` 운영 DB 연결 문자열 설정
 - [ ] `OPENAI_API_KEY` (또는 `ANTHROPIC_API_KEY`) 유효한 키 설정
 - [ ] `CORS_ALLOW_ORIGINS` 운영 도메인 포함 확인
-- [ ] 기존 DB의 경우 `alembic stamp` 상태 확인 후 적용
+- [ ] 기존 DB의 경우 `alembic stamp` 상태 확인 후 적용, 적용 뒤 그 DB에 `alembic check`(stamp는 스키마를 맞추지 않음, #195)
 
 ---
 
