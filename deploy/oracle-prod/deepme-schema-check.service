@@ -1,0 +1,10 @@
+[Unit]
+Description=deepme production DB schema drift check (alembic check, read-only)
+After=postgresql.service
+Wants=postgresql.service
+OnFailure=deepme-alert@%n.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=5min
+ExecStart=/usr/local/sbin/deepme-schema-check

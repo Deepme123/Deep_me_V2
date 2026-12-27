@@ -1,13 +1,11 @@
 name: Deploy prod (Oracle)
 
 # main을 Oracle 운영 서버(api.deepme.site)에 배포한다. 설정은 deploy/oracle-prod/README.md.
-# 전환 전(#118)에는 Render 운영과 함께 돈다. 앱은 아직 이 주소를 쓰지 않는다.
 on:
   push:
     branches: [main]
     # 문서만 바뀐 push는 배포하지 않는다: docs/ 아래와 모든 폴더의 .md(서버 코드가 읽는 .md는 없다).
     # "*.md"는 최상위만 뺀다(*는 /를 넘지 않음) — deploy/ 아래 문서만 바꿔도 배포되던 문제(#173).
-    # Render 웹훅의 is_docs_only_push는 최상위 .md만 본다(전환 뒤 제거 예정).
     paths-ignore:
       - "docs/**"
       - "**.md"
@@ -23,7 +21,7 @@ permissions:
   # 알림 변경 내역의 기준 실행 조회(deploy-oracle.yml)
   actions: read
 
-# 알림은 DISCORD_WEBHOOK_URL_ORACLE_PROD(Render 운영 배포 알림과 같은 운영 채널)로 보낸다. 전환 전에는 main push마다 Render 알림과 함께 간다.
+# 알림은 DISCORD_WEBHOOK_URL_ORACLE_PROD(운영 채널)로 보낸다.
 jobs:
   deploy:
     uses: ./.github/workflows/deploy-oracle.yml
@@ -32,7 +30,7 @@ jobs:
       host: api.deepme.site
       known_hosts: deploy/oracle-prod/known_hosts
       ssh_key_secret_name: ORACLE_PROD_SSH_KEY
-      env_label: 운영·Oracle
+      env_label: 운영
       service: deepme-prod
       changes: true
     secrets:

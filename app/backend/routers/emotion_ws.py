@@ -196,8 +196,8 @@ class SendBackpressure(Exception):
 # 세션별 턴 잠금. 재연결로 같은 세션에 핸들러가 둘 붙을 수 있다 — 이전 핸들러는 소켓이 죽어도 진행 중인 턴(LLM
 # 응답·커밋·종료)을 끝까지 돈다. 두 턴이 겹치면 같은 step_order를 계산해 커밋이 충돌하거나, 이전 턴이 세션을 닫은 뒤
 # 새 연결이 끝난 세션에 말을 쌓는다. 한 세션의 턴은 한 번에 하나만 돌게 한다. 프로세스 안 잠금이라 서버가 프로세스
-# 하나로 돈다는 전제에 기댄다(render.yaml startCommand에 --workers 없음. Render 대시보드의 Start Command·
-# WEB_CONCURRENCY가 이와 다르면 재연결이 다른 프로세스로 가 잠금이 듣지 않는다). 잠금을 쥔 핸들러가 없으면 항목은 사라진다.
+# 하나로 돈다는 전제에 기댄다(Oracle VM systemd 유닛의 uvicorn에 --workers 없음. 워커를 늘리면
+# 재연결이 다른 프로세스로 가 잠금이 듣지 않는다). 잠금을 쥔 핸들러가 없으면 항목은 사라진다.
 _session_turn_locks: "weakref.WeakValueDictionary[UUID, asyncio.Lock]" = weakref.WeakValueDictionary()
 
 

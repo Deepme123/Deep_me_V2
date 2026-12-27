@@ -19,13 +19,8 @@ python -m app.main
 uvicorn app.main:app --reload --port 8000
 ```
 
-## Render Rollout
-- Keep the web service start command on `uvicorn app.main:app`.
-- Run Alembic before the web process starts. Use a Render release/pre-deploy command equivalent to:
-
-```bash
-alembic upgrade head
-```
+## Deploy
+- Production (`api.deepme.site`) and test (`api-test.deepme.site`) run on Oracle VMs. GitHub Actions deploys them (`deploy-prod.yml` on `main`, `deploy-test.yml` on `develop`), and the VM deploy script runs `alembic upgrade head` before restarting the app. See `deploy/oracle-prod/README.md` and `deploy/oracle-test/README.md`.
 
 ### Existing Production Database
 - The current production database already contains the base tables and is missing only `emotioncard`.
@@ -45,10 +40,9 @@ alembic upgrade head
 alembic upgrade head
 ```
 
-### Render Shell Notes
+### psql Notes
 - `psql` does not accept SQLAlchemy URLs with the `postgresql+psycopg2://` prefix.
-- Convert the scheme before connecting in Render Shell:
-
+- Convert the scheme before connecting:
 ```bash
 psql "${DATABASE_URL/postgresql+psycopg2/postgresql}"
 ```

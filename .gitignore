@@ -49,5 +49,5 @@ CLAUDE.md
 # graphify (지식그래프 산출물, 로컬 전용)
 graphify-out/
 
-# Render가 루트 .python-version을 운영 Python 버전으로 읽는다. 로컬 고정(uv python pin 등)이 커밋되지 않게 막는다.
+# 로컬 고정(uv python pin 등)이 커밋되지 않게 막는다. 서버 Python은 VM venv가 정한다(예전 Render는 루트 .python-version을 운영 버전으로 읽었다).
 .python-version

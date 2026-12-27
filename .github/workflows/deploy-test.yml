@@ -6,7 +6,6 @@ on:
     branches: [develop]
     # 문서만 바뀐 push는 배포하지 않는다: docs/ 아래와 모든 폴더의 .md(서버 코드가 읽는 .md는 없다).
     # "*.md"는 최상위만 뺀다(*는 /를 넘지 않음) — deploy/ 아래 문서만 바꿔도 배포되던 문제(#173).
-    # Render 웹훅의 is_docs_only_push는 최상위 .md만 본다(전환 뒤 제거 예정).
     paths-ignore:
       - "docs/**"
       - "**.md"
@@ -22,7 +21,6 @@ permissions:
   # 공용 deploy-oracle.yml이 요구한다(운영 알림 변경 내역용, 테스트는 쓰지 않음)
   actions: read
 
-# Render 테스트 서비스가 남아 있는 동안은 같은 push에 두 알림이 오므로 라벨을 "테스트·Oracle"로 구분한다. 끄고 나면 "테스트"로 바꾼다.
 jobs:
   deploy:
     uses: ./.github/workflows/deploy-oracle.yml
@@ -31,7 +29,7 @@ jobs:
       host: api-test.deepme.site
       known_hosts: deploy/oracle-test/known_hosts
       ssh_key_secret_name: ORACLE_TEST_SSH_KEY
-      env_label: 테스트·Oracle
+      env_label: 테스트
       service: deepme-test
     secrets:
       ssh_key: ${{ secrets.ORACLE_TEST_SSH_KEY }}

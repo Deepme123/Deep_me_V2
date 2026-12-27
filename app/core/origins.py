@@ -6,7 +6,7 @@ import os
 
 # bentleypark.github.io: 감정대화 웹테스트 페이지(deepme-chat-test, GitHub Pages)
 _DEFAULT_ORIGINS = (
-    "https://deep-me-v1.onrender.com,http://localhost:3000,http://localhost:5173,"
+    "http://localhost:3000,http://localhost:5173,"
     "https://bentleypark.github.io"
 )
 

@@ -63,20 +63,22 @@ frontend/
 
 ## 3. 백엔드 연동 방식
 
-`lib/core/config/api_config.dart`에 baseURL이 **하드코딩**되어 있고, 별도의
-`.env`/`--dart-define` 기반 환경 분리는 아직 없습니다.
+`lib/core/config/api_config.dart`가 서버 주소를 정합니다. `--dart-define=API_BASE_URL=<host>`가 최우선이고,
+지정하지 않으면 디버그 빌드는 테스트 서버, 릴리스 빌드는 운영 서버를 부릅니다.
 
 ```dart
-static const String serverHost = 'deep-me-v1.onrender.com';
+static const String prodHost = 'api.deepme.site';
+static const String _testHost = 'api-test.deepme.site';
+static const String serverHost = _apiBaseUrlOverride == ''
+    ? (kDebugMode ? _testHost : prodHost)
+    : _apiBaseUrlOverride;
 static const String baseUrl = 'https://$serverHost';
 static const String websocketUrl = 'wss://$serverHost';
 static const String googleAuthEndpoint = '/auth/google/access';
 static const String websocketEmotionEndpoint = '/ws/emotion';
 ```
 
-로컬 백엔드(`http://localhost:8000`)로 붙여 테스트하려면 이 파일의 값을 직접
-바꿔야 합니다. 로컬/운영을 분리하고 싶다면 이 상수들을 환경변수 또는
-`--dart-define` 기반으로 바꾸는 작업이 필요합니다(아직 미구현).
+로컬 백엔드(`http://localhost:8000`)에 붙이려면 이 파일의 주석 처리된 로컬 설정(`http`/`ws` 스킴)을 씁니다.
 
 ### 인증 흐름
 
@@ -131,8 +133,7 @@ Flutter 앱을 직접 실행하거나, `wscat` 등으로 `/ws/emotion`에 직접
 - 채팅 배경음악/영상 등 감성 UI 요소
 
 **참고할 점 / 남은 작업:**
-- 로컬/운영 API 엔드포인트가 코드에 하드코딩되어 있어 로컬 백엔드 대상
-  개발 시 `api_config.dart`를 직접 수정해야 함
+- 로컬 백엔드(HTTP)에 붙일 때는 `api_config.dart`의 주석 처리된 로컬 설정(`http`/`ws` 스킴)을 쓴다(3장). `--dart-define=API_BASE_URL`은 https 서버 주소만 바꾼다
 - 분석카드·욕구카드·태스크 등 백엔드가 이미 제공하는 기능 다수가 아직
   UI에 반영되지 않았을 수 있음 — `frontend/lib/widgets/`에 관련 위젯
   (`situation_card.dart`, `mood_card.dart`, `desire_card_image.dart`,

@@ -12,7 +12,7 @@ fi
 now=$(date -u +"%Y-%m-%d %H:%M UTC")
 jq -n --arg unit "$unit" --arg host "$(hostname)" --arg now "$now" '
   {embeds: [{
-    title: "🔴 [Oracle 운영] \($unit) 실패",
+    title: "🔴 [운영] \($unit) 실패",
     color: 15548997,
     fields: [
       {name: "서버", value: $host, inline: true},

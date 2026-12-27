@@ -68,11 +68,12 @@ app/backend/
 │   └── emotion.py             # 감정 대화 REST/WS 요청·응답 Pydantic 스키마
 ├── routers/
 │   ├── auth.py                 # /auth/* (Google OAuth, 토큰 갱신/취소)
+│   ├── discord_interactions.py # /discord/interactions (Discord 지표 명령)
 │   ├── emotion.py              # /emotion/sessions (기록 목록)
 │   ├── emotion_ws.py           # /ws/emotion (WebSocket 핸들러)
 │   ├── health_llm.py           # /health/* (llm 관련)
-│   ├── user.py                  # /me (DELETE 탈퇴 예약, GET /me/bearer)
-│   └── deploy_webhook.py       # /webhook/github (GitHub → Render 배포 + Discord 알림)
+│   ├── prompts.py              # /prompts/* (테스트 런타임 전용 프롬프트 연구 API)
+│   └── user.py                  # /me (DELETE 탈퇴 예약, GET /me/bearer)
 ├── services/
 │   ├── llm_service.py          # LLM 추상화 레이어, stream_noa_response
 │   ├── ws_protocol.py          # WebSocket 메시지 파싱/토큰 추출, MSG_* 상수

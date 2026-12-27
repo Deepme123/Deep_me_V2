@@ -1,6 +1,6 @@
 # 운영 서버 외부 감시 (`deepme-health-cron`)
 
-Cloudflare Worker가 1분마다 `wrangler.json`의 `TARGETS`(지금은 Oracle 운영 `https://api.deepme.site/health/db`)를 확인하고,
+Cloudflare Worker가 1분마다 `wrangler.json`의 `TARGETS`(지금은 운영 서버 `https://api.deepme.site/health/db`, 라벨 `운영`)를 확인하고,
 **상태가 바뀔 때만** Discord 오류 채널에 알린다(#118).
 
 - 연속 3번(약 3분) 실패하면 "서버 응답 없음", 그 뒤 처음 성공하면 "서버 복구"를 한 번씩 보낸다. 10초 안에 2xx가 아니면 실패다.

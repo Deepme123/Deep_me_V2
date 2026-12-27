@@ -55,7 +55,7 @@ function fakeDb(initial = {}) {
 function fakeEnv(initial = {}) {
   const DB = fakeDb(initial);
   return {
-    TARGETS: JSON.stringify([{ label: 'Oracle 운영', url: URL_ }]),
+    TARGETS: JSON.stringify([{ label: '운영', url: URL_ }]),
     ALERT_DISCORD_WEBHOOK_URL: 'https://discord.example/hook',
     DB,
     saved: () => { const r = DB.rows.get(URL_); return r && { down: r.down === 1, fails: r.fails }; },
