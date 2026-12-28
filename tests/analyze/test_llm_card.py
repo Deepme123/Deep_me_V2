@@ -306,7 +306,7 @@ class LLMCardTests(unittest.TestCase):
         # 신규 발견: JSON 스키마(_CARD_SCHEMA)는 interpretations에 minItems=3,
         # maxItems=3을 요구하지만, 이를 검증하는 pydantic 모델(_SituationStep)에는
         # 길이 제약이 전혀 없다. OpenAI strict 모드는 스키마를 강제하지만 Anthropic
-        # tool-use는 JSON Schema의 minItems/maxItems를 항상 강제하지 않으므로,
+        # JSON 출력은 minItems(2 이상)/maxItems를 지원하지 않으므로,
         # 프로바이더에 따라 1개 또는 5개짜리 interpretations가 그대로 저장될 수 있다.
         provider = _FakeProvider(
             payload={

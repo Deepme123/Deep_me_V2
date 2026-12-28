@@ -230,7 +230,8 @@ JWT_REFRESH_SECRET=dev_refresh_secret_for_local_testing
 # Anthropic으로 전환
 LLM_PROVIDER=anthropic
 ANTHROPIC_API_KEY=sk-ant-...
-LLM_MODEL=claude-3-5-sonnet-20241022
+LLM_MODEL=claude-sonnet-5-6
+# 함께 바꿀 값(JUDGE_MODEL, *_MAX_TOKENS)은 DEPLOYMENT.md 5장 참고
 
 # 또는 OpenAI 유지, 모델만 변경
 LLM_PROVIDER=openai

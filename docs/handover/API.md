@@ -396,9 +396,9 @@ WebSocket 연결 주소: `ws://localhost:8000/ws/emotion`
 ### `GET /desire/need-cards/last-selection`
 
 로그인 유저가 마지막으로 선택한 욕구 하나를 반환합니다. 선택 이력이 없으면
-`404`.
+`200`에 본문 `null`입니다.
 
-**Response:** `POST /desire/need-cards/selection`과 동일 형태.
+**Response:** `POST /desire/need-cards/selection`과 동일 형태 또는 `null`.
 
 ---
 
