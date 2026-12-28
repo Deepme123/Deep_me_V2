@@ -39,11 +39,11 @@ ANTHROPIC_API_KEY=               # Anthropic 전환 시 필수
 NEED_CARD_MODEL=                 # 욕구분석 모델의 옛 이름. LLM_MODEL이 없을 때만 쓰인다(LLM_MODEL이 우선)
 ```
 
-`app/core/llm_settings.get_llm_settings()`가 모든 LLM 호출(감정대화·분석 카드·욕구 분석·태스크)의
+`app/core/llm_settings.get_llm_settings()`가 모든 LLM 호출(감정대화·분석 카드·욕구 분석)의
 공용 로더입니다. 모델은 `LLM_MODEL` → (욕구 분석만) `NEED_CARD_MODEL` → 코드 기본값 `DEFAULT_LLM_MODEL`
 (`app/core/llm_settings.py`, 현재 `gpt-6-luna`) 순으로 정합니다. 판단기는 `JUDGE_MODEL`이 없으면 감정대화 모델을 씁니다.
 기본값을 바꿀 때는 `DEFAULT_LLM_MODEL` 한 곳만 고칩니다.
-서버가 시작할 때 기능별 실제 모델을 한 줄로 남기므로(`LLM models | provider=… chat=… card=… desire=… task=… judge=…`),
+서버가 시작할 때 기능별 실제 모델을 한 줄로 남기므로(`LLM models | provider=… chat=… card=… desire=… judge=…`),
 `LLM_MODEL`을 빠뜨렸는지 로그로 확인할 수 있습니다.
 감정대화가 끝난 뒤 카드 생성 시간도 남깁니다(#146): `analysis card timing | ms=… ok=…`, `need card timing | score_ms=… card_wait_ms=… reflection_ms=… save_ms=… fallback=…`(욕구 점수 LLM·분석카드 대기·한마디 LLM·저장),
 `need card total timing | ms=…`(분석카드가 끝난 뒤 욕구 카드까지 더 걸린 시간 — 앱이 욕구 화면에서 기다리는 구간. `need card timing`은 REST 욕구 분석에서도 남음).
@@ -98,7 +98,6 @@ WS_IDLE_TIMEOUT=600               # 유휴 타임아웃 (초)
 WS_SEND_BUFFER=50                 # 전송 버퍼 크기
 WS_HEARTBEAT_SEC=30                # 하트비트 주기 (초)
 LLM_STREAM_TIMEOUT=120             # LLM 스트리밍 타임아웃 (초)
-RECOMMEND_TIMEOUT=15               # 태스크 추천 타임아웃 (초)
 ANALYSIS_CARD_TIMEOUT=75           # 분석카드/욕구카드 생성 타임아웃 (초). LLM_TIMEOUT_SEC(기본 60)보다
                                     # 여유 있게 잡아야 함 — 그보다 작으면 정상 응답도 타임아웃 처리됨
 WS_HISTORY_TURNS=8                 # LLM 컨텍스트 윈도우 (대화 턴 수, 5~10 사이로 clamp됨)

@@ -143,8 +143,7 @@ tests/
 │   ├── test_llm_service.py                  # LLM 서비스
 │   ├── test_logging_config.py               # Discord 에러 웹훅 로깅
 │   ├── test_prompt_loader.py                # 프롬프트 로더
-│   ├── test_stream_bridge.py                # 스트리밍 브리지
-│   └── test_task_llm_service.py             # 태스크 추천 서비스(WS)
+│   └── test_stream_bridge.py                # 스트리밍 브리지
 ├── analyze/
 │   ├── test_cards_from_session.py           # 세션 대화 → 카드 생성·저장(card_store)
 │   ├── test_empty_cards_filtered.py         # 빈 카드 필터링

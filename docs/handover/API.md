@@ -187,14 +187,6 @@ WebSocket 연결 주소: `ws://localhost:8000/ws/emotion`
 ```
 종료 쿨다운 상태로 진입 마커를 남기고 `cancel_close_ok` 확인 메시지를 보냅니다.
 
-#### `task_recommend` — 태스크 추천 수동 요청
-
-```json
-{ "type": "task_recommend", "max_items": 5 }
-```
-판단기 흐름을 끈 서버(`JUDGE_ENABLED=false`)에서는 대화 중 액티비티 턴이 감지되면 서버가 이미 자동으로
-태스크 추천을 실행하므로, 이 메시지는 재요청/수동 트리거용입니다. 흐름이 켜져 있으면(기본) 자동 추천은 없습니다.
-
 #### `ping` — 하트비트
 
 ```json
@@ -267,15 +259,6 @@ WebSocket 연결 주소: `ws://localhost:8000/ws/emotion`
 욕구카드(need card)는 분석카드 생성 이후 같은 흐름에서 함께 생성되지만,
 성공/실패 여부를 알리는 별도의 WS 메시지는 없습니다 (실패 시 서버 로그만
 남음). 필요하면 `GET /desire/need-cards/history`로 결과를 확인해야 합니다.
-
-#### `task_recommend_ok`
-
-판단기 흐름을 끈 서버에서 액티비티 턴 직후 자동으로, 또는 `task_recommend` 요청에 대한 응답으로
-전송됩니다.
-
-```json
-{ "type": "task_recommend_ok", "items": [ { "title": "...", "description": "..." } ] }
-```
 
 #### `flow_debug` (테스트 런타임 전용)
 
@@ -463,7 +446,7 @@ UI 렌더링 메타데이터 + 개인화 서술(reflection_message)을 반환합
 
 ## 7. 프롬프트 연구 API (`/prompts`, 테스트 런타임 전용)
 
-감정대화 시스템 프롬프트(`system`)와 태스크 추천 프롬프트(`task`)를 조회·수정합니다
+감정대화 시스템 프롬프트(`system`)와 액티비티 제안 프롬프트(`task`)를 조회·수정합니다
 (`app/backend/routers/prompts.py`). **인증이 없으므로** 테스트 런타임
 (`DEPLOY_ENV=test` 서버 또는
 `APP_ENV=development/local`, `app/backend/core/runtime_env.py`)에서만

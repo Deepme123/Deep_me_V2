@@ -1,9 +1,9 @@
 # app/schemas/emotion.py
 from datetime import datetime
-from typing import List, Literal, Optional
+from typing import Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 
 class EmotionSessionRead(BaseModel):
@@ -43,11 +43,6 @@ class ConfirmCloseRequest(BaseModel):
     type: Literal["confirm_close"] = "confirm_close"
 
 
-class TaskRecommendRequest(BaseModel):
-    type: Literal["task_recommend"] = "task_recommend"
-    max_items: Optional[int] = Field(default=5, ge=1, le=20)
-
-
 class EmotionOpenResponse(BaseModel):
     type: Literal["open_ok"] = "open_ok"
     session_id: UUID
@@ -63,8 +58,3 @@ class EmotionMessageResponse(BaseModel):
 class EmotionCloseResponse(BaseModel):
     # Final close acknowledgement after the session close has been persisted.
     type: Literal["close_ok"] = "close_ok"
-
-
-class TaskRecommendResponse(BaseModel):
-    type: Literal["task_recommend_ok"] = "task_recommend_ok"
-    items: List[dict]

@@ -134,7 +134,7 @@ Flutter 앱을 직접 실행하거나, `wscat` 등으로 `/ws/emotion`에 직접
 
 **참고할 점 / 남은 작업:**
 - 로컬 백엔드(HTTP)에 붙일 때는 `api_config.dart`의 주석 처리된 로컬 설정(`http`/`ws` 스킴)을 쓴다(3장). `--dart-define=API_BASE_URL`은 https 서버 주소만 바꾼다
-- 분석카드·욕구카드·태스크 등 백엔드가 이미 제공하는 기능 다수가 아직
+- 분석카드·욕구카드 등 백엔드가 이미 제공하는 기능 다수가 아직
   UI에 반영되지 않았을 수 있음 — `frontend/lib/widgets/`에 관련 위젯
   (`situation_card.dart`, `mood_card.dart`, `desire_card_image.dart`,
   `behavior_pattern_card.dart` 등)이 존재하나 실제 화면 연동 여부는

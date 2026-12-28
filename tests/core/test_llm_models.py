@@ -25,17 +25,17 @@ def _set_env(monkeypatch, **values):
 @pytest.mark.parametrize(
     "env, expected",
     [
-        ({}, {"chat": D, "card": D, "desire": D, "task": D, "judge": D}),
-        ({"LLM_MODEL": "m1"}, {"chat": "m1", "card": "m1", "desire": "m1", "task": "m1", "judge": "m1"}),
-        ({"NEED_CARD_MODEL": "n1"}, {"chat": D, "card": D, "desire": "n1", "task": D, "judge": D}),
+        ({}, {"chat": D, "card": D, "desire": D, "judge": D}),
+        ({"LLM_MODEL": "m1"}, {"chat": "m1", "card": "m1", "desire": "m1", "judge": "m1"}),
+        ({"NEED_CARD_MODEL": "n1"}, {"chat": D, "card": D, "desire": "n1", "judge": D}),
         (
             {"LLM_MODEL": "m1", "NEED_CARD_MODEL": "n1"},
-            {"chat": "m1", "card": "m1", "desire": "m1", "task": "m1", "judge": "m1"},
+            {"chat": "m1", "card": "m1", "desire": "m1", "judge": "m1"},
         ),
-        ({"JUDGE_MODEL": "j1"}, {"chat": D, "card": D, "desire": D, "task": D, "judge": "j1"}),
+        ({"JUDGE_MODEL": "j1"}, {"chat": D, "card": D, "desire": D, "judge": "j1"}),
         (
             {"LLM_MODEL": "m1", "JUDGE_MODEL": "j1"},
-            {"chat": "m1", "card": "m1", "desire": "m1", "task": "m1", "judge": "j1"},
+            {"chat": "m1", "card": "m1", "desire": "m1", "judge": "j1"},
         ),
     ],
 )
@@ -56,7 +56,7 @@ def test_summary_lists_models_without_secrets(monkeypatch):
 
     line = llm_models_summary()
 
-    assert line == "LLM models | provider=openai chat=m1 card=m1 desire=m1 task=m1 judge=j1"
+    assert line == "LLM models | provider=openai chat=m1 card=m1 desire=m1 judge=j1"
     assert "sk-should-not-appear" not in line
 
 
@@ -83,7 +83,6 @@ def test_startup_logs_models():
     [
         ("get_backend_provider", 800, 60.0),
         ("get_card_provider", 4000, 60.0),
-        ("get_task_provider", 800, 60.0),
         ("get_desire_provider", 3000, 15.0),
     ],
 )
