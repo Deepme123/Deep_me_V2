@@ -361,7 +361,7 @@ WebSocket 연결 주소: `ws://localhost:8000/ws/emotion`
       "label_en": "Meaning",
       "score": 85,
       "rank": 1,
-      "rationale": "...",
+      "rationale": "",
       "reflection_message": "...",
       "creature_name_ko": "거북이",
       "creature_emoji": "🐢",
@@ -373,7 +373,8 @@ WebSocket 연결 주소: `ws://localhost:8000/ws/emotion`
 ```
 
 `score`: 0~100. `rank`: 1=가장 높은 욕구, 8=가장 낮은 욕구. `rationale`은
-해당 점수의 근거, `reflection_message`는 이 욕구를 선택했을 때 보여줄
+점수 근거로, 더 이상 만들지 않아 빈 문자열입니다(예전 결과에는 값이 남아 있음).
+`reflection_message`는 이 욕구를 선택했을 때 보여줄
 개인화된 서술문입니다.
 
 **8가지 욕구 코드 및 해양생물 매핑:**

@@ -161,7 +161,7 @@ result_id           UUID     FK → need_card_result.result_id  ON DELETE CASCAD
 code                VARCHAR  -- NeedCode: Choice | Safe | Together | Fun | Meaning | True | Peace | Grow
 score                INTEGER  -- 0~100
 rank                 INTEGER  -- 1(최우선) ~ 8(최하위)
-rationale            VARCHAR  DEFAULT ''  -- 점수 근거 설명 (마이그레이션 0012)
+rationale            VARCHAR  DEFAULT ''  -- 점수 근거. 새로 만들지 않아 예전 행에만 값이 있음 (마이그레이션 0012)
 reflection_message   VARCHAR  DEFAULT ''  -- 선택 시 보여줄 개인화 서술 (마이그레이션 0013)
 ```
 
