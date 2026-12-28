@@ -34,7 +34,7 @@ def test_post_selection_uses_session_specific_result_not_latest():
     session_a_result = _fake_result([("Together", "세션A: 그때는 어쩌면 혼자인 느낌이 스쳤을 수도 있었지.")])
     session_b_result = _fake_result([("Together", "세션B: 전혀 다른 대화 내용.")])
 
-    with patch.object(need_card_router, "save_user_need_selection"), \
+    with patch.object(need_card_router, "save_user_need_selection") as mock_save, \
          patch.object(
              need_card_router, "get_need_card_result_by_session", return_value=session_a_result
          ) as mock_by_session, \
@@ -48,6 +48,7 @@ def test_post_selection_uses_session_specific_result_not_latest():
 
     assert response.status_code == 200
     assert response.json()["reflection_message"] == "세션A: 그때는 어쩌면 혼자인 느낌이 스쳤을 수도 있었지."
+    assert mock_save.call_args.kwargs["session_id"] == session_a_id
     mock_by_session.assert_called_once()
     mock_by_user.assert_not_called()
 
