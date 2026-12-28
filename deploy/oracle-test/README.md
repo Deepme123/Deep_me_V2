@@ -57,6 +57,35 @@ Oracle은 Always Free 인스턴스가 7일 동안 CPU 95번째 백분위·네트
 테스트 서버의 평소 사용량은 이보다 낮아, 하루 120분(시간의 약 8.3%) CPU를 써서 95번째 백분위를 기준 위로 올린다. 90분(6.25%)일 때 콘솔 CpuUtilization(Mean)이 그 시간 동안 50~80%로 찍혀 기준을 넘었지만(2026-12-10), 상위 5%와의 차이가 하루 약 18분뿐이라 여유를 두었다.
 효과는 콘솔 Instance → Metrics의 CPU 사용률로 확인한다. 부트 볼륨 백업(무료 5개)을 하나 남겨 두면 회수돼도 그 백업으로 다시 만들 수 있다.
 
+## 웹서버(Caddy)와 앱 유닛
+
+`Caddyfile`과 `deepme-test.service`(운영은 `deploy/oracle-prod/`의 `Caddyfile`·`deepme-prod.service`)는 VM에 손으로 설치한다. VM에서 직접 고치지 말고 저장소를 고친 뒤 다시 설치한다.
+Caddy를 reload하거나 앱을 재시작하면 진행 중인 감정대화가 끊기므로, 먼저 앱에 붙은 연결이 0인지 본다.
+
+```bash
+ss -Htn state established '( sport = :8000 )' | wc -l   # 0이어야 한다
+
+# Caddy 설치(새 VM만): https://caddyserver.com/docs/install#debian-ubuntu-raspbian 의 stable 저장소로 한다.
+# Ubuntu 기본 저장소의 caddy는 쓰지 않는다(업데이트 작업이 /etc/apt/sources.list.d/caddy-stable.list를 읽는다).
+
+# Caddyfile
+caddy validate --config Caddyfile --adapter caddyfile
+sudo install -m 644 -o root -g root Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
+
+# 앱 유닛
+sudo install -m 644 -o root -g root deepme-test.service /etc/systemd/system/deepme-test.service
+sudo systemctl daemon-reload && sudo systemctl enable deepme-test && sudo systemctl restart deepme-test
+```
+
+Caddy는 Ubuntu 자동 업데이트 대상이 아니다. `deepme-caddy-update.timer`가 매일 04:30 KST에 새 버전을 확인하고, 앱에 붙은 연결이 없을 때만 올린다(약 10분 간격으로 6번까지 확인하고, 계속 있으면 다음 날로 미룬다).
+결과는 `journalctl -u deepme-caddy-update`. 테스트 서버는 실패해도 알림이 없다(운영은 Discord 오류 채널로 알림).
+
+```bash
+sudo install -m 755 -o root -g root deepme-caddy-update.sh /usr/local/sbin/deepme-caddy-update
+sudo install -m 644 deepme-caddy-update.service deepme-caddy-update.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now deepme-caddy-update.timer
+```
+
 ## VM 접속·DB 확인
 
 사람마다 자기 SSH 키를 VM의 `ubuntu` 사용자에 등록해 쓴다. 키를 복사해 돌리지 않으므로, 한 사람·PC만 끊을 때 그 키 한 줄을 지우면 된다.

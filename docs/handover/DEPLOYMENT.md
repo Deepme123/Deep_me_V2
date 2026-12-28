@@ -177,7 +177,7 @@ RATELIMIT_ENABLED=true
 ```env
 CORS_ALLOW_ORIGINS=http://localhost:3000,http://localhost:5173,https://bentleypark.github.io
 ```
-위는 코드 기본값(`app/core/origins.py`)이고, 운영·테스트 서버는 이 env로 출처를 지정합니다. `https://bentleypark.github.io`는 감정대화 웹테스트 페이지(GitHub Pages)입니다. 이 값을 환경변수로 직접 지정하면 코드 기본값은 무시되므로 이 출처도 함께 넣어야 합니다.
+위는 코드 기본값(`app/core/origins.py`)이고, 운영·테스트 서버는 이 env로 출처를 지정합니다. `https://bentleypark.github.io`는 감정대화 웹테스트 페이지(GitHub Pages)입니다. 이 값을 환경변수로 직접 지정하면 코드 기본값은 무시되므로 테스트 서버에는 이 출처도 함께 넣어야 합니다. 운영 서버에는 정식 웹 `https://deepme.site`만 둡니다(`deploy/oracle-prod/README.md`).
 
 운영 도메인이 변경되면 이 값을 업데이트해야 합니다.
 
