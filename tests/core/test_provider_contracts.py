@@ -59,10 +59,6 @@ def _anthropic_text_block(text: str):
     return SimpleNamespace(type="text", text=text)
 
 
-def _anthropic_tool_block(name: str, payload):
-    return SimpleNamespace(type="tool_use", name=name, input=payload)
-
-
 class FakeChatCompletionsAPI:
     def __init__(self, *results) -> None:
         self._results = list(results)
@@ -111,7 +107,7 @@ class FakeAnthropicMessagesStream:
         return False
 
     def get_final_message(self):
-        return SimpleNamespace(content=[])
+        return SimpleNamespace(stop_reason="end_turn", content=[])
 
 
 class FakeAnthropicMessagesAPI:
@@ -193,7 +189,7 @@ def test_provider_switch_preserves_text_contract(
         ),
         anthropic_builder=lambda settings: _make_anthropic_provider(
             settings,
-            create_results=[SimpleNamespace(content=[_anthropic_text_block("text-ok")])],
+            create_results=[SimpleNamespace(stop_reason="end_turn", content=[_anthropic_text_block("text-ok")])],
             stream_pieces=["stream-", "ok"],
         ),
     )
@@ -229,7 +225,7 @@ def test_provider_switch_preserves_stream_contract(
         ),
         anthropic_builder=lambda settings: _make_anthropic_provider(
             settings,
-            create_results=[SimpleNamespace(content=[_anthropic_text_block("text-ok")])],
+            create_results=[SimpleNamespace(stop_reason="end_turn", content=[_anthropic_text_block("text-ok")])],
             stream_pieces=["stream-", "ok"],
         ),
     )
@@ -266,8 +262,8 @@ def test_provider_switch_preserves_json_contract(
             settings,
             create_results=[
                 SimpleNamespace(
-                    stop_reason="tool_use",
-                    content=[_anthropic_tool_block("provider_contract", {"status": "ok"})],
+                    stop_reason="end_turn",
+                    content=[_anthropic_text_block('{"status": "ok"}')],
                 )
             ],
             stream_pieces=["stream-", "ok"],

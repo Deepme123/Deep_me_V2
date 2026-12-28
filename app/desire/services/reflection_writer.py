@@ -94,7 +94,7 @@ def generate_reflection_messages(
     """top4 욕구 각각에 대해 개인화된 2단락 reflection_message를 생성한다.
 
     AnalysisCard가 없거나 LLM 호출/파싱이 실패하면 빈 dict를 반환한다 —
-    호출부는 누락된 label에 대해 빈 문자열을 쓰면 된다. score/rank/rationale
+    호출부는 누락된 label에 대해 빈 문자열을 쓰면 된다. score/rank
     저장이라는 주 흐름을 절대 막지 않기 위해 예외를 여기서 전부 흡수한다.
     """
     if not desire_labels:

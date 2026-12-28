@@ -42,6 +42,5 @@ __all__ = [
     "create_llm_provider_from_settings",
     "get_backend_provider",
     "get_card_provider",
-    "get_task_provider",
     "get_desire_provider",
 ]

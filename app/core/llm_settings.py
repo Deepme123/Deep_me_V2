@@ -49,6 +49,10 @@ def _read_first(names: Sequence[str], default: str) -> str:
     return default
 
 
+def default_reasoning_effort() -> str | None:
+    return (_read_env("LLM_REASONING_EFFORT") or "").lower() or None
+
+
 def _read_float(names: Sequence[str], default: float) -> float:
     value = _read_first(names, "")
     if value == "":

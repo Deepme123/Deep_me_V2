@@ -34,8 +34,8 @@ def _text(text: str, **kwargs):
 
 
 def test_json_object_with_type_is_returned_as_is():
-    assert _text('{"type": "task_recommend", "max_items": 3, "extra": 1}') == {
-        "type": "task_recommend",
+    assert _text('{"type": "custom", "max_items": 3, "extra": 1}') == {
+        "type": "custom",
         "max_items": 3,
         "extra": 1,
     }
@@ -75,7 +75,7 @@ def test_bare_keywords_are_case_and_whitespace_insensitive(keyword):
     assert _text(f"  {keyword.upper()}\n") == {"type": keyword}
 
 
-@pytest.mark.parametrize("word", ["message", "task_recommend", "pong"])
+@pytest.mark.parametrize("word", ["message", "custom", "pong"])
 def test_other_bare_words_are_plain_messages(word):
     assert _text(word) == {"type": "message", "text": word}
 

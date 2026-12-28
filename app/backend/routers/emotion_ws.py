@@ -23,8 +23,6 @@ from app.backend.schemas.emotion import (
     EmotionMessageResponse,
     EmotionCloseRequest,
     EmotionCloseResponse,
-    TaskRecommendRequest,
-    TaskRecommendResponse,
 )
 from app.backend.services.judge_service import (
     JUDGE_MAX_MESSAGES,
@@ -56,7 +54,6 @@ from app.backend.services.ws_protocol import (
     MSG_OPEN,
     MSG_PING,
     MSG_PONG,
-    MSG_TASK_RECOMMEND,
     IdleTimeout as ProtocolIdleTimeout,
     InvalidPayload as ProtocolInvalidPayload,
     decode_user_id_from_token as protocol_decode_user_id_from_token,
@@ -70,7 +67,6 @@ from app.backend.services.ws_post_actions import (
     finalize_close as post_action_finalize_close,
     generate_analysis_card_async as post_action_generate_analysis_card_async,
     load_latest_analysis_card_async as post_action_load_latest_analysis_card_async,
-    recommend_tasks_async as post_action_recommend_tasks_async,
 )
 from app.backend.services.ws_session_service import (
     append_step_marker as session_append_step_marker,
@@ -153,7 +149,6 @@ class WSConfig:
     WS_SEND_BUFFER: int = int(os.getenv("WS_SEND_BUFFER", "50"))
     WS_HEARTBEAT_SEC: float = float(os.getenv("WS_HEARTBEAT_SEC", "30"))
     LLM_STREAM_TIMEOUT: float = float(os.getenv("LLM_STREAM_TIMEOUT", "120"))
-    RECOMMEND_TIMEOUT: float = float(os.getenv("RECOMMEND_TIMEOUT", "15"))
     # 분석카드 생성 LLM(get_card_provider) 자체 timeout이 LLM_TIMEOUT_SEC
     # 기본값(60초)이므로, 이 값이 그보다 작으면 LLM 응답을 기다리는 도중에
     # asyncio.wait_for가 먼저 만료되어 정상 응답도 TimeoutError로 실패 처리된다.
@@ -216,7 +211,6 @@ class _EmotionWSHandler:
         self.leak_guard = SharedLeakGuard()
         self.sys_fp: set[int] = set()
         self.shutdown = asyncio.Event()
-        self.recommend_fuse_tripped = False
         # None이면 액티비티를 이미 제안했는지 DB에서 확인한다(이어 붙인 세션). 새 세션은 제안한 적이 없다.
         self.activity_fired: bool | None = False
         self.auth_user_id = None
@@ -728,25 +722,6 @@ class _EmotionWSHandler:
             close_payload = EmotionCloseRequest()
             return await self.finalize_close(close_payload, trigger_analysis_card=True)
 
-        if want_activity:
-            if self.recommend_fuse_tripped:
-                await self.guard_send({"type": "error", "message": "recommend_unavailable"})
-            else:
-                try:
-                    items = await asyncio.wait_for(
-                        post_action_recommend_tasks_async(self.session_id, 5),
-                        timeout=CFG.RECOMMEND_TIMEOUT,
-                    )
-                except Exception as e:
-                    self.recommend_fuse_tripped = True
-                    logger.warning("task recommend failed | %s", safe_str(e))
-                    await self.guard_send({"type": "error", "message": "recommend_unavailable"})
-                else:
-                    if items:
-                        await self.guard_send(
-                            TaskRecommendResponse(type="task_recommend_ok", items=items).model_dump()
-                        )
-
         return False
 
     # ── 세션 오픈 직후, 사용자 입력 없이 서버가 먼저 인사 메시지를 보냄 ──
@@ -919,39 +894,6 @@ class _EmotionWSHandler:
                 return False
 
             await self.enter_close_cooldown(send_ack=True)
-            return False
-
-        # ── 태스크 추천
-        if typ == MSG_TASK_RECOMMEND:
-            if not self.session_id:
-                await self.guard_send({"type": "error", "message": "no session"})
-                return False
-
-            try:
-                payload = TaskRecommendRequest(**msg)
-            except Exception as e:
-                await self.guard_send({"type": "error", "message": f"bad task payload: {e}"})
-                return False
-
-            if self.recommend_fuse_tripped:
-                await self.guard_send({"type": "error", "message": "recommend_unavailable"})
-                return False
-
-            try:
-                recs = await asyncio.wait_for(
-                    post_action_recommend_tasks_async(self.session_id, payload.max_items or 5),
-                    timeout=CFG.RECOMMEND_TIMEOUT,
-                )
-            except Exception as e:
-                self.recommend_fuse_tripped = True
-                logger.exception("task recommend failed | session_id=%s", self.session_id)
-                await self.guard_send({"type": "error", "message": f"recommend failed: {safe_str(e)}"})
-                return False
-
-            await self.guard_send(TaskRecommendResponse(
-                type="task_recommend_ok",
-                items=recs,
-            ).model_dump())
             return False
 
         await self.guard_send({"type": "error", "message": f"unknown type: {typ}"})

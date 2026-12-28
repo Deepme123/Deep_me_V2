@@ -22,7 +22,7 @@ class NeedScore(BaseModel):
     label_en: str
     score: int = Field(..., ge=0, le=100, description="Score between 0 and 100")
     rank: int = Field(..., ge=1, le=8, description="1=highest priority need, 8=lowest")
-    rationale: str = Field(default="", description="이 욕구 점수의 근거 설명")
+    rationale: str = Field(default="", description="점수 근거. 새로 만들지 않아 예전 결과에만 값이 있다")
     reflection_message: str = Field(default="", description="욕구 카드 선택 시 보여줄 개인화된 서술 문단")
     creature_name_ko: str = ""
     creature_emoji: str = ""

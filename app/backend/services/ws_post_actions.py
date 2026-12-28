@@ -10,28 +10,8 @@ from uuid import UUID
 from fastapi.encoders import jsonable_encoder
 
 from app.db.session import session_scope
-from app.core.models.emotion import EmotionSession
 from app.backend.schemas.emotion import EmotionCloseRequest, EmotionCloseResponse
-from app.backend.services.task_recommend import recommend_tasks_from_session_core
 from app.backend.services.ws_utils import safe_str
-
-
-async def recommend_tasks_async(session_id: UUID, max_items: int) -> list[dict]:
-    def _work() -> list[dict]:
-        with session_scope() as db:
-            session = db.get(EmotionSession, session_id)
-            if not session or not session.user_id:
-                return []
-            user_id = session.user_id
-
-        tasks = recommend_tasks_from_session_core(
-            user_id=user_id,
-            session_id=session_id,
-            n=max(1, max_items),
-        )
-        return jsonable_encoder(tasks, exclude_none=True) if tasks else []
-
-    return await asyncio.to_thread(_work)
 
 
 def _load_need_card_conversation_text(session_id: UUID) -> str:

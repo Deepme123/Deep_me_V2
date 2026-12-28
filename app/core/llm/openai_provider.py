@@ -6,6 +6,8 @@ import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Iterator, Sequence
 
+from app.core.llm_settings import default_reasoning_effort
+
 from .base import LLMProvider
 from .types import JSONValue, LLMJsonSchema, LLMMessage, LLMRequestOptions
 
@@ -49,10 +51,6 @@ _TEMPERATURE_REJECTED_MODELS: set[str] = set()
 
 def _is_temperature_rejection(exc: Exception) -> bool:
     return "temperature" in str(exc).lower()
-
-
-def _default_reasoning_effort() -> str | None:
-    return (os.getenv("LLM_REASONING_EFFORT") or "").strip().lower() or None
 
 
 class OpenAIProvider(LLMProvider):
@@ -230,7 +228,7 @@ class OpenAIProvider(LLMProvider):
                 temperature=self._settings.temperature,
                 max_tokens=self._settings.max_tokens,
                 timeout_sec=self._settings.timeout_sec,
-                reasoning_effort=_default_reasoning_effort(),
+                reasoning_effort=default_reasoning_effort(),
             )
 
         return _ResolvedOptions(
@@ -249,7 +247,7 @@ class OpenAIProvider(LLMProvider):
                 else float(options.timeout_sec)
             ),
             reasoning_effort=(
-                (options.reasoning_effort or "").strip().lower() or _default_reasoning_effort()
+                (options.reasoning_effort or "").strip().lower() or default_reasoning_effort()
             ),
         )
 

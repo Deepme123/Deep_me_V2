@@ -23,27 +23,37 @@
 ### 2.1 LLM 설정
 
 ```env
-LLM_PROVIDER=openai              # openai | anthropic
-LLM_MODEL=gpt-6-luna             # 미설정 시 코드 기본값 DEFAULT_LLM_MODEL(gpt-6-luna)로 폴백. 배포 서버는 지정
+# openai | anthropic
+LLM_PROVIDER=openai
+# 미설정 시 코드 기본값 DEFAULT_LLM_MODEL(gpt-6-luna)로 폴백. 배포 서버는 지정
+LLM_MODEL=gpt-6-luna
 LLM_TEMPERATURE=0.7
 LLM_MAX_TOKENS=800
 LLM_TIMEOUT_SEC=60
-LLM_BACKUP_MODELS=gpt-6-luna,gpt-5.4-mini-2026-03-17   # 미설정 시 코드 기본값 DEFAULT_LLM_BACKUP_MODELS. 메인 모델을 첫째로 둔다(메인이 gpt-5.4-mini면 gpt-5.4-mini-2026-03-17,gpt-6-luna). env에 gpt-4o 계열이 남아 있으면 교체해야 한다(2027-01-14 종료, #159)
+# 추론 강도(low·medium·high 등). 비우면 모델 기본값. OpenAI·Claude 모두 적용되고, 지원하지 않는 Claude Haiku 4.5에는 보내지 않는다
+LLM_REASONING_EFFORT=
+# 미설정 시 코드 기본값 DEFAULT_LLM_BACKUP_MODELS. 메인 모델을 첫째로 둔다(메인이 gpt-5.4-mini면 gpt-5.4-mini-2026-03-17,gpt-6-luna). env에 gpt-4o 계열이 남아 있으면 교체해야 한다(2027-01-14 종료, #159)
+LLM_BACKUP_MODELS=gpt-6-luna,gpt-5.4-mini-2026-03-17
 
 OPENAI_API_KEY=sk-...
-OPENAI_BASE_URL=                 # 커스텀 엔드포인트 (선택)
-OPENAI_ORG_ID=                   # 선택
-OPENAI_PROJECT=                  # 선택
+# 커스텀 엔드포인트 (선택)
+OPENAI_BASE_URL=
+# 선택
+OPENAI_ORG_ID=
+# 선택
+OPENAI_PROJECT=
 
-ANTHROPIC_API_KEY=               # Anthropic 전환 시 필수
-NEED_CARD_MODEL=                 # 욕구분석 모델의 옛 이름. LLM_MODEL이 없을 때만 쓰인다(LLM_MODEL이 우선)
+# Anthropic 전환 시 필수
+ANTHROPIC_API_KEY=
+# 욕구분석 모델의 옛 이름. LLM_MODEL이 없을 때만 쓰인다(LLM_MODEL이 우선)
+NEED_CARD_MODEL=
 ```
 
-`app/core/llm_settings.get_llm_settings()`가 모든 LLM 호출(감정대화·분석 카드·욕구 분석·태스크)의
+`app/core/llm_settings.get_llm_settings()`가 모든 LLM 호출(감정대화·분석 카드·욕구 분석)의
 공용 로더입니다. 모델은 `LLM_MODEL` → (욕구 분석만) `NEED_CARD_MODEL` → 코드 기본값 `DEFAULT_LLM_MODEL`
 (`app/core/llm_settings.py`, 현재 `gpt-6-luna`) 순으로 정합니다. 판단기는 `JUDGE_MODEL`이 없으면 감정대화 모델을 씁니다.
 기본값을 바꿀 때는 `DEFAULT_LLM_MODEL` 한 곳만 고칩니다.
-서버가 시작할 때 기능별 실제 모델을 한 줄로 남기므로(`LLM models | provider=… chat=… card=… desire=… task=… judge=…`),
+서버가 시작할 때 기능별 실제 모델을 한 줄로 남기므로(`LLM models | provider=… chat=… card=… desire=… judge=…`),
 `LLM_MODEL`을 빠뜨렸는지 로그로 확인할 수 있습니다.
 감정대화가 끝난 뒤 카드 생성 시간도 남깁니다(#146): `analysis card timing | ms=… ok=…`, `need card timing | score_ms=… card_wait_ms=… reflection_ms=… save_ms=… fallback=…`(욕구 점수 LLM·분석카드 대기·한마디 LLM·저장),
 `need card total timing | ms=…`(분석카드가 끝난 뒤 욕구 카드까지 더 걸린 시간 — 앱이 욕구 화면에서 기다리는 구간. `need card timing`은 REST 욕구 분석에서도 남음).
@@ -70,13 +80,17 @@ POSTGRES_DB=
 ### 2.3 JWT / 인증
 
 ```env
-JWT_SECRET_KEY=                               # ⚠️ 필수! 미설정 시 서버 시작 실패 (보안 C-2)
-JWT_REFRESH_SECRET=                           # ⚠️ 필수! 강력한 랜덤 키 설정
+# ⚠️ 필수! 미설정 시 서버 시작 실패 (보안 C-2)
+JWT_SECRET_KEY=
+# ⚠️ 필수! 강력한 랜덤 키 설정
+JWT_REFRESH_SECRET=
 JWT_ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=120               # Access Token TTL (app/backend/core/tokens.py 기본값)
+# Access Token TTL (app/backend/core/tokens.py 기본값)
+ACCESS_TOKEN_EXPIRE_MINUTES=120
 REFRESH_TOKEN_EXPIRE_DAYS=21
 REFRESH_COOKIE_NAME=__Host-deepme_rtok
-SECURE_COOKIE=true                            # 리프레시 토큰 쿠키. HTTPS에서 true, HTTP 로컬에서 false
+# 리프레시 토큰 쿠키. HTTPS에서 true, HTTP 로컬에서 false
+SECURE_COOKIE=true
 
 # Google OAuth. 앱·웹이 쓰는 POST /auth/google/access는 쓰지 않는다.
 # CLIENT_ID: ID 토큰 로그인(POST /auth/google)의 aud 확인 — 없으면 이 경로가 503.
@@ -94,40 +108,68 @@ AUTH_SET_COOKIE_ON_POST=false
 ### 2.4 WebSocket / 세션
 
 ```env
-WS_IDLE_TIMEOUT=600               # 유휴 타임아웃 (초)
-WS_SEND_BUFFER=50                 # 전송 버퍼 크기
-WS_HEARTBEAT_SEC=30                # 하트비트 주기 (초)
-LLM_STREAM_TIMEOUT=120             # LLM 스트리밍 타임아웃 (초)
-RECOMMEND_TIMEOUT=15               # 태스크 추천 타임아웃 (초)
-ANALYSIS_CARD_TIMEOUT=75           # 분석카드/욕구카드 생성 타임아웃 (초). LLM_TIMEOUT_SEC(기본 60)보다
-                                    # 여유 있게 잡아야 함 — 그보다 작으면 정상 응답도 타임아웃 처리됨
-WS_HISTORY_TURNS=8                 # LLM 컨텍스트 윈도우 (대화 턴 수, 5~10 사이로 clamp됨)
-WS_MAX_USER_TEXT_LEN=8192          # 최대 입력 크기 (bytes)
-MIN_CLOSE_ORDER=16                 # [[CONFIRM_CLOSE]] 마커를 유효하게 인정하는 최소 user_order
-JUDGE_ENABLED=true                 # 판단기(진행 메모) 사용 여부
-JUDGE_MODEL=                       # 판단기 전용 모델(비우면 LLM_MODEL). 가벼운 모델 권장
-JUDGE_TIMEOUT_SEC=20               # 판단기 호출 타임아웃(초). 초과 시 판단 없이(서버 규칙만) 진행
-JUDGE_MAX_TOKENS=3000              # 판단기 출력 토큰 상한(추론 모델은 추론 토큰도 포함이라 넉넉히)
-JUDGE_REASONING_EFFORT=            # 판단기 호출에만 쓰는 reasoning effort(비우면 LLM_REASONING_EFFORT). 데모는 low
-FLOW_MEMO_LOG=false                # 기본 false. true면 턴별 로그에 판단 JSON/진행 메모/고쳐 쓰기 전후 답(사용자 말 포함)을 남김. 검증할 때만 켬
-FLOW_MAX_TURNS=14                  # 자유 대화 마무리 상한(사용자 말 수). +8번째에 노아가 먼저 끝냄
-FLOW_OFFER_MIN_USER_COUNT=4        # 정리 제안을 시작하는 최소 사용자 말 수
-FLOW_DEEP_MAX_TURNS=9              # 정리(같이 정리하기) 최대 턴 수. 정리 시작 뒤 이 턴 수를 넘기면 마무리
-JUDGE_MAX_MESSAGES=80              # 판단기가 보는 최근 발화 수 상한
-REPLY_REWRITE_TIMEOUT=20           # 노아 답 고쳐 쓰기(고르기 질문 등) 호출 타임아웃(초). 넘기면 고치지 않은 답을 보냄
-GREETING_DELAY_MIN_SEC=1.0         # 연결 직후 서버가 인사 메시지를 보내기 전 최소 대기(초)
-GREETING_DELAY_MAX_SEC=2.0         # 위 최대 대기(초)
-ACTIVITY_STEP_TYPE=activity_suggest   # 액티비티 제안 마커 스텝의 step_type 값
-CANCEL_CLOSE_STEP_TYPE=              # cancel_close 마커 스텝의 step_type 값 (close_policy.py 기본값 사용)
-EMOTION_NO_AUTH_WEB_TEST=false     # true면 토큰 없이도 웹 테스트용 익명 유저로 처리 허용 (APP_ENV가 development/local일 때만 실제로 동작함. 테스트 서버도 예외 없음. 아래 APP_ENV 참조)
-APP_ENV=production                 # development/local일 때만 EMOTION_NO_AUTH_WEB_TEST 우회가 활성화됨. 배포 환경에서는 절대 development/local로 두지 말 것
-DEPLOY_ENV=                        # 배포 서버의 배포 환경(test|prod, runtime_env.py). 운영 VM은 prod, 테스트 VM은 test. 로컬은 비워 둔다
-WEB_TEST_USER_EMAIL=webtest@local  # 위 옵션 켰을 때 사용할 익명 유저 이메일
+# 유휴 타임아웃 (초)
+WS_IDLE_TIMEOUT=600
+# 전송 버퍼 크기
+WS_SEND_BUFFER=50
+# 하트비트 주기 (초)
+WS_HEARTBEAT_SEC=30
+# LLM 스트리밍 타임아웃 (초)
+LLM_STREAM_TIMEOUT=120
+# 분석카드/욕구카드 생성 타임아웃 (초). LLM_TIMEOUT_SEC(기본 60)보다 여유 있게 잡아야 함 — 그보다 작으면 정상 응답도 타임아웃 처리됨
+ANALYSIS_CARD_TIMEOUT=75
+# LLM 컨텍스트 윈도우 (대화 턴 수, 5~10 사이로 clamp됨)
+WS_HISTORY_TURNS=8
+# 최대 입력 크기 (bytes)
+WS_MAX_USER_TEXT_LEN=8192
+# [[CONFIRM_CLOSE]] 마커를 유효하게 인정하는 최소 user_order
+MIN_CLOSE_ORDER=16
+# 판단기(진행 메모) 사용 여부
+JUDGE_ENABLED=true
+# 판단기 전용 모델(비우면 LLM_MODEL). 가벼운 모델 권장
+JUDGE_MODEL=
+# 판단기 호출 타임아웃(초). 초과 시 판단 없이(서버 규칙만) 진행
+JUDGE_TIMEOUT_SEC=20
+# 판단기 출력 토큰 상한(추론 모델은 추론 토큰도 포함이라 넉넉히)
+JUDGE_MAX_TOKENS=3000
+# 판단기 호출에만 쓰는 reasoning effort(비우면 LLM_REASONING_EFFORT). 데모는 low
+JUDGE_REASONING_EFFORT=
+# 기본 false. true면 턴별 로그에 판단 JSON/진행 메모/고쳐 쓰기 전후 답(사용자 말 포함)을 남김. 검증할 때만 켬
+FLOW_MEMO_LOG=false
+# 자유 대화 마무리 상한(사용자 말 수). +8번째에 노아가 먼저 끝냄
+FLOW_MAX_TURNS=14
+# 정리 제안을 시작하는 최소 사용자 말 수
+FLOW_OFFER_MIN_USER_COUNT=4
+# 정리(같이 정리하기) 최대 턴 수. 정리 시작 뒤 이 턴 수를 넘기면 마무리
+FLOW_DEEP_MAX_TURNS=9
+# 판단기가 보는 최근 발화 수 상한
+JUDGE_MAX_MESSAGES=80
+# 노아 답 고쳐 쓰기(고르기 질문 등) 호출 타임아웃(초). 넘기면 고치지 않은 답을 보냄
+REPLY_REWRITE_TIMEOUT=20
+# 연결 직후 서버가 인사 메시지를 보내기 전 최소 대기(초)
+GREETING_DELAY_MIN_SEC=1.0
+# 위 최대 대기(초)
+GREETING_DELAY_MAX_SEC=2.0
+# 액티비티 제안 마커 스텝의 step_type 값
+ACTIVITY_STEP_TYPE=activity_suggest
+# cancel_close 마커 스텝의 step_type 값 (close_policy.py 기본값 사용)
+CANCEL_CLOSE_STEP_TYPE=
+# true면 토큰 없이도 웹 테스트용 익명 유저로 처리 허용 (APP_ENV가 development/local일 때만 실제로 동작함. 테스트 서버도 예외 없음. 아래 APP_ENV 참조)
+EMOTION_NO_AUTH_WEB_TEST=false
+# development/local일 때만 EMOTION_NO_AUTH_WEB_TEST 우회가 활성화됨. 배포 환경에서는 절대 development/local로 두지 말 것
+APP_ENV=production
+# 배포 서버의 배포 환경(test|prod, runtime_env.py). 운영 VM은 prod, 테스트 VM은 test. 로컬은 비워 둔다
+DEPLOY_ENV=
+# 위 옵션 켰을 때 사용할 익명 유저 이메일
+WEB_TEST_USER_EMAIL=webtest@local
 WEB_TEST_USER_NAME=Web Test User
-LEAK_GUARD_NGRAM=20                # 시스템 프롬프트 유출 방지 필터의 n-gram 크기
+# 시스템 프롬프트 유출 방지 필터의 n-gram 크기
+LEAK_GUARD_NGRAM=20
 LEAK_GUARD_MIN_MATCH=3
-LEAK_GUARD_MODE=mask               # mask | drop. 노아 답 전체에 한 번 적용하므로 drop이면 걸린 답 전체가 빠져 그 턴이 버려짐
-RATELIMIT_ENABLED=true             # false면 전체 레이트리밋 비활성 (tests/conftest.py가 테스트 시 false로 설정)
+# mask | drop. 노아 답 전체에 한 번 적용하므로 drop이면 걸린 답 전체가 빠져 그 턴이 버려짐
+LEAK_GUARD_MODE=mask
+# false면 전체 레이트리밋 비활성 (tests/conftest.py가 테스트 시 false로 설정)
+RATELIMIT_ENABLED=true
 ```
 
 ### 2.5 CORS
@@ -142,7 +184,8 @@ CORS_ALLOW_ORIGINS=http://localhost:3000,http://localhost:5173,https://bentleypa
 ### 2.6 에러 알림
 
 ```env
-DISCORD_ERROR_WEBHOOK_URL=   # 설정 시 ERROR 이상 로그를 해당 Discord 채널로 전송
+# 설정 시 ERROR 이상 로그를 해당 Discord 채널로 전송
+DISCORD_ERROR_WEBHOOK_URL=
 ```
 
 미설정 시 알림 없이 stdout 로깅만 동작(기존과 동일). 같은 로거+메시지는
@@ -196,14 +239,20 @@ VM 배포 스크립트(코드 갱신·의존성·`alembic upgrade head`(소유�
 ```env
 LLM_PROVIDER=anthropic
 ANTHROPIC_API_KEY=sk-ant-...
-LLM_MODEL=claude-3-5-sonnet-20241022   # Anthropic 모델명
+LLM_MODEL=claude-sonnet-5-6
+# 비우거나 Claude 모델로. OpenAI 모델명이 남으면 판단기가 실패
+JUDGE_MODEL=
+# 없으면 LLM_MAX_TOKENS를 쓴다. 추론도 이 한도를 쓰므로 넉넉히
+CARD_MAX_TOKENS=4000
+NEED_CARD_MAX_TOKENS=3000
 ```
 
 ### 모델만 변경
 
 ```env
 LLM_PROVIDER=openai
-LLM_MODEL=gpt-5.4-mini-2026-03-17     # 예: gpt-6-luna → gpt-5.4-mini
+# 예: gpt-6-luna → gpt-5.4-mini
+LLM_MODEL=gpt-5.4-mini-2026-03-17
 ```
 
 코드 배포 없이 VM의 env 파일(운영 `/etc/deepme/prod.env`)만 고치고 서비스를 재시작하면(`sudo systemctl restart deepme-prod`) 적용됩니다. 앱은 시작할 때 env를 읽습니다.
