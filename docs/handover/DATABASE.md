@@ -20,7 +20,7 @@
 | `emotionstep` | 대화 transcript (개별 발화 단위) |
 | `analysiscard` | 세션 종료 후 생성되는 분석카드 (구 `emotioncard`, 마이그레이션 0008에서 rename) |
 | `satisfactionrating` | 세션별 만족도 평가 (세션당 1건) |
-| `task` | 감정대화 중 WS 태스크 추천이 저장한 실천 과제(읽는 REST API는 없음, #176) |
+| `task` | 예전 과제 추천이 저장한 실천 과제(기능 삭제로 새로 저장하지 않음) |
 | `refreshtoken` | JWT 리프레시 토큰 (rotation + 재사용 감지) |
 | `need_card_result` | 욕구 분석 실행 단위 (session_id 연결) |
 | `need_card_score` | 욕구 분석 8개 점수 행 (result_id 연결) |
@@ -100,7 +100,7 @@ insight            VARCHAR
 
 -- 위험 평가
 risk_flag          BOOLEAN  DEFAULT false
-risk_level         VARCHAR  NULL   -- "LOW" | "MEDIUM" | "HIGH"
+risk_level         VARCHAR  NULL   -- "MEDIUM" | "HIGH" ("LOW"는 #203 이전 카드에만 있음. 흔한 감정 표현에 붙던 값)
 
 exportable         BOOLEAN  DEFAULT true
 ```
@@ -161,7 +161,7 @@ result_id           UUID     FK → need_card_result.result_id  ON DELETE CASCAD
 code                VARCHAR  -- NeedCode: Choice | Safe | Together | Fun | Meaning | True | Peace | Grow
 score                INTEGER  -- 0~100
 rank                 INTEGER  -- 1(최우선) ~ 8(최하위)
-rationale            VARCHAR  DEFAULT ''  -- 점수 근거 설명 (마이그레이션 0012)
+rationale            VARCHAR  DEFAULT ''  -- 점수 근거. 새로 만들지 않아 예전 행에만 값이 있음 (마이그레이션 0012)
 reflection_message   VARCHAR  DEFAULT ''  -- 선택 시 보여줄 개인화 서술 (마이그레이션 0013)
 ```
 
@@ -189,7 +189,7 @@ selected_count  INTEGER  DEFAULT 0
 
 ### 3.12 `promptrevision`
 
-`/prompts` API(테스트 런타임 전용)로 저장한 시스템/태스크 프롬프트 이력입니다.
+`/prompts` API(테스트 런타임 전용)로 저장한 시스템/액티비티 프롬프트 이력입니다.
 수정·삭제 없이 행을 추가만 하며, `prompt_type`별 가장 최근 행이 현재 적용 중인
 프롬프트입니다. `content`가 NULL인 행은 파일 기본값(`resources/*.txt`)으로의
 초기화를 뜻합니다. 운영 서버는 DB를 공유하더라도 이 테이블을 읽지 않습니다

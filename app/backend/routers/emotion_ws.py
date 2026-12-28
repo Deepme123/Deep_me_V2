@@ -23,8 +23,6 @@ from app.backend.schemas.emotion import (
     EmotionMessageResponse,
     EmotionCloseRequest,
     EmotionCloseResponse,
-    TaskRecommendRequest,
-    TaskRecommendResponse,
 )
 from app.backend.services.judge_service import (
     JUDGE_MAX_MESSAGES,
@@ -38,7 +36,6 @@ from app.backend.services.judge_service import (
     remaining_items,
     run_judge,
 )
-from app.backend.services.convo_flow import STAGE_SAFETY
 from app.backend.core.runtime_env import is_test_runtime
 from app.backend.services.convo_flow import endings_in
 from app.backend.services.turn_timing import NOT_REACHED, TurnTiming, format_turn_timing, ms_since
@@ -56,7 +53,6 @@ from app.backend.services.ws_protocol import (
     MSG_OPEN,
     MSG_PING,
     MSG_PONG,
-    MSG_TASK_RECOMMEND,
     IdleTimeout as ProtocolIdleTimeout,
     InvalidPayload as ProtocolInvalidPayload,
     decode_user_id_from_token as protocol_decode_user_id_from_token,
@@ -70,7 +66,6 @@ from app.backend.services.ws_post_actions import (
     finalize_close as post_action_finalize_close,
     generate_analysis_card_async as post_action_generate_analysis_card_async,
     load_latest_analysis_card_async as post_action_load_latest_analysis_card_async,
-    recommend_tasks_async as post_action_recommend_tasks_async,
 )
 from app.backend.services.ws_session_service import (
     append_step_marker as session_append_step_marker,
@@ -78,6 +73,7 @@ from app.backend.services.ws_session_service import (
     commit_full_turn as session_commit_full_turn,
     commit_opening_message as session_commit_opening_message,
     load_flow_state as session_load_flow_state,
+    mark_session_risk as session_mark_risk,
     save_flow_state as session_save_flow_state,
     create_emotion_session as session_create_emotion_session,
     find_resumable_session as session_find_resumable_session,
@@ -153,7 +149,6 @@ class WSConfig:
     WS_SEND_BUFFER: int = int(os.getenv("WS_SEND_BUFFER", "50"))
     WS_HEARTBEAT_SEC: float = float(os.getenv("WS_HEARTBEAT_SEC", "30"))
     LLM_STREAM_TIMEOUT: float = float(os.getenv("LLM_STREAM_TIMEOUT", "120"))
-    RECOMMEND_TIMEOUT: float = float(os.getenv("RECOMMEND_TIMEOUT", "15"))
     # 분석카드 생성 LLM(get_card_provider) 자체 timeout이 LLM_TIMEOUT_SEC
     # 기본값(60초)이므로, 이 값이 그보다 작으면 LLM 응답을 기다리는 도중에
     # asyncio.wait_for가 먼저 만료되어 정상 응답도 TimeoutError로 실패 처리된다.
@@ -216,7 +211,6 @@ class _EmotionWSHandler:
         self.leak_guard = SharedLeakGuard()
         self.sys_fp: set[int] = set()
         self.shutdown = asyncio.Event()
-        self.recommend_fuse_tripped = False
         # None이면 액티비티를 이미 제안했는지 DB에서 확인한다(이어 붙인 세션). 새 세션은 제안한 적이 없다.
         self.activity_fired: bool | None = False
         self.auth_user_id = None
@@ -398,6 +392,11 @@ class _EmotionWSHandler:
         elapsed_ms = int((time.perf_counter() - started) * 1000)
         if result is not None and result.risk:
             logger.warning("WS judge risk flagged | session_id=%s", self.session_id)
+            # 노아 답이 실패해 턴이 버려져도 위험 기록은 남아야 하므로 흐름 상태와 따로 바로 저장한다.
+            try:
+                await session_with_db(session_mark_risk, self.session_id)
+            except Exception:
+                logger.exception("WS risk mark failed | session_id=%s", self.session_id)
 
         user_count = count_user_messages(judge_convo)
         user_text = judge_convo[-1][1] if judge_convo and judge_convo[-1][0] == "user" else ""
@@ -579,7 +578,7 @@ class _EmotionWSHandler:
                 rewrite_rules(
                     draft,
                     [text for role, text in judge_convo if role == "user"],
-                    safety=decision.stage == STAGE_SAFETY,
+                    safety=decision.gives_hotline,
                     avoid_endings=decision.avoid_endings,
                 )
                 if CFG.JUDGE_ENABLED
@@ -684,6 +683,9 @@ class _EmotionWSHandler:
                 CFG.MIN_CLOSE_ORDER,
             )
             end_by_token = False
+        if end_by_token and decision.ignores_close_token:
+            logger.warning("WS [[CONFIRM_CLOSE]] suppressed after risk | session_id=%s", self.session_id)
+            end_by_token = False
         # 끝인사 턴은 노아가 토큰을 빠뜨려도 답을 보낸 뒤 서버가 종료한다.
         if force_close:
             end_by_token = True
@@ -727,25 +729,6 @@ class _EmotionWSHandler:
         if end_by_token:
             close_payload = EmotionCloseRequest()
             return await self.finalize_close(close_payload, trigger_analysis_card=True)
-
-        if want_activity:
-            if self.recommend_fuse_tripped:
-                await self.guard_send({"type": "error", "message": "recommend_unavailable"})
-            else:
-                try:
-                    items = await asyncio.wait_for(
-                        post_action_recommend_tasks_async(self.session_id, 5),
-                        timeout=CFG.RECOMMEND_TIMEOUT,
-                    )
-                except Exception as e:
-                    self.recommend_fuse_tripped = True
-                    logger.warning("task recommend failed | %s", safe_str(e))
-                    await self.guard_send({"type": "error", "message": "recommend_unavailable"})
-                else:
-                    if items:
-                        await self.guard_send(
-                            TaskRecommendResponse(type="task_recommend_ok", items=items).model_dump()
-                        )
 
         return False
 
@@ -919,39 +902,6 @@ class _EmotionWSHandler:
                 return False
 
             await self.enter_close_cooldown(send_ack=True)
-            return False
-
-        # ── 태스크 추천
-        if typ == MSG_TASK_RECOMMEND:
-            if not self.session_id:
-                await self.guard_send({"type": "error", "message": "no session"})
-                return False
-
-            try:
-                payload = TaskRecommendRequest(**msg)
-            except Exception as e:
-                await self.guard_send({"type": "error", "message": f"bad task payload: {e}"})
-                return False
-
-            if self.recommend_fuse_tripped:
-                await self.guard_send({"type": "error", "message": "recommend_unavailable"})
-                return False
-
-            try:
-                recs = await asyncio.wait_for(
-                    post_action_recommend_tasks_async(self.session_id, payload.max_items or 5),
-                    timeout=CFG.RECOMMEND_TIMEOUT,
-                )
-            except Exception as e:
-                self.recommend_fuse_tripped = True
-                logger.exception("task recommend failed | session_id=%s", self.session_id)
-                await self.guard_send({"type": "error", "message": f"recommend failed: {safe_str(e)}"})
-                return False
-
-            await self.guard_send(TaskRecommendResponse(
-                type="task_recommend_ok",
-                items=recs,
-            ).model_dump())
             return False
 
         await self.guard_send({"type": "error", "message": f"unknown type: {typ}"})

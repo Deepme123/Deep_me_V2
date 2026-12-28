@@ -47,14 +47,14 @@ app.include_router(need_card_router, prefix="/desire")
 
 ### 2.1 Backend Service (`app/backend/`)
 
-핵심 서비스. 인증, 사용자, 감정 대화, 태스크를 담당합니다.
+핵심 서비스. 인증, 사용자, 감정 대화를 담당합니다.
 
 ```
 app/backend/
 ├── main.py                  # FastAPI 앱 생성, CORS, 레이트리미터, 라우터 등록
 ├── core/
 │   ├── tokens.py            # JWT 생성/검증, 리프레시 토큰 해시/쿠키
-│   ├── prompt_loader.py      # 시스템/태스크 프롬프트 로드 (resources/*.txt)
+│   ├── prompt_loader.py      # 시스템/액티비티 프롬프트 로드 (resources/*.txt)
 │   ├── greeting_loader.py    # 인사 문구 목록 로드 (resources/greeting_messages.txt)
 │   ├── logging_config.py     # 로깅 설정, Discord 에러 웹훅 전송
 │   ├── deletion_scheduler.py # 회원 탈퇴 유예 삭제 백그라운드 스케줄러(APScheduler)
@@ -62,7 +62,7 @@ app/backend/
 ├── models/
 │   ├── user.py                # User SQLModel
 │   ├── greeting_message.py    # GreetingMessageStat (인사 문구 선택 횟수 카운터)
-│   ├── task.py                 # Task SQLModel (WS 태스크 추천이 저장. 읽는 REST API는 없음, #176)
+│   ├── task.py                 # Task SQLModel (추천 기능 삭제로 새로 저장하지 않음. 기존 행만 남음)
 │   └── refresh_token.py       # RefreshToken SQLModel
 ├── schemas/
 │   └── emotion.py             # 감정 대화 REST/WS 요청·응답 Pydantic 스키마
@@ -80,13 +80,11 @@ app/backend/
 │   ├── ws_session_service.py   # 세션 생명주기 관리 (생성/스텝 커밋/종료)
 │   ├── ws_streaming.py         # 스트리밍 전송 버퍼(백프레셔), OutboundWSChannel
 │   ├── stream_bridge.py        # LLM 청크 스트림을 async iterator로 브릿지
-│   ├── ws_post_actions.py      # 세션 종료 후 비동기 작업 실행 (분석카드/욕구카드/태스크)
+│   ├── ws_post_actions.py      # 세션 종료 후 비동기 작업 실행 (분석카드/욕구카드)
 │   ├── ws_utils.py             # transcript 변환, 로그 마스킹, 안전 유틸리티
 │   ├── greeting_service.py     # 오프닝 인사 문구 선택 (power-of-two-choices)
 │   ├── close_policy.py         # [[CONFIRM_CLOSE]] 토큰 감지 및 종료 정책
 │   ├── convo_policy.py         # 액티비티 턴 판정·중복 제안 방지
-│   ├── task_recommend.py       # 태스크 추천 컨텍스트 로드/저장
-│   ├── task_llm_service.py     # 태스크 추천 LLM 호출
 │   ├── account_deletion.py     # 회원 탈퇴 유예 삭제 로직 (delete_account/sweep_due_account_deletions)
 │   └── web_test_user.py        # 토큰 없을 때 웹 테스트용 익명/폴백 유저 처리
 └── resources/
@@ -114,7 +112,7 @@ app/analyze/
     ├── llm_card.py          # LLM을 통한 카드 생성 (JSON mode)
     ├── card_content.py      # 카드 본문이 "의미 있는 내용"인지 판정 (빈 카드 필터링)
     ├── prompt_loader.py     # 카드 생성용 프롬프트 로드
-    └── risk.py               # 위험 키워드 감지, 위험 레벨 판정 (LOW/MEDIUM/HIGH)
+    └── risk.py               # 위험 표시: 판단기의 위험 판단 + 사용자가 직접 한 말 (MEDIUM/HIGH)
 ```
 
 `app/analyze`는 자체 FastAPI 앱이나 DB 세션 팩토리를 갖지 않습니다 — DB는
@@ -212,7 +210,7 @@ Client                              Server
   │<─ message ───────────────────── │ 전체 응답 텍스트
   │<─ message_end ────────────────  │ EmotionStep(assistant) 저장
   │                                 │
-  │  (반복. 길이는 흐름 규칙이 마무리로 이끎, 특정 시점엔 task_recommend_ok 도 도착 가능) │
+  │  (반복. 길이는 흐름 규칙이 마무리로 이끎) │
   │                                 │
   │── close 또는 [[CONFIRM_CLOSE]] 감지 ─→│ 세션 ended_at 기록
   │<─ close_ok ────────────────────  │ ↓ 비동기 실행
@@ -241,9 +239,8 @@ Client                              Server
    (`ws_post_actions.generate_need_card_async`). 욕구카드 생성은 실패해도 소켓
    메시지를 별도로 보내지 않고 로그만 남깁니다.
 5. 판단기 흐름을 끈 경우(`JUDGE_ENABLED=false`)에만, 대화 중 "액티비티 턴"
-   (`convo_policy.is_activity_turn`, "무기력"·"힘들" 같은 키워드)으로 판단되면 태스크 프롬프트를
-   노아에게 합치고 그 턴의 응답 직후 태스크 추천이 자동 실행되어 `task_recommend_ok`가 옵니다.
-   흐름이 켜져 있으면(기본) 데모 1.2에 없는 개입이라 하지 않습니다. 수동 `MSG_TASK_RECOMMEND`는 그대로 동작합니다.
+   (`convo_policy.is_activity_turn`, "무기력"·"힘들" 같은 키워드)으로 판단되면 액티비티 제안 프롬프트를
+   노아에게 합칩니다. 흐름이 켜져 있으면(기본) 데모 1.2에 없는 개입이라 하지 않습니다.
 6. `[[CONFIRM_CLOSE]]` 마커는 `user_order`가 `MIN_CLOSE_ORDER`(기본 16) 미만인
    이른 턴에서 감지되면 LLM 오발생으로 간주해 무시됩니다(판단기가 마무리 동의를
    확인한 턴은 예외).
@@ -264,7 +261,7 @@ Client                              Server
    - 정리 중 우선순위: 짚기 → 물어볼 것(`ask`) → 더 들어가 볼 것 → 이어갈 거리.
      남은 항목에는 `신체반응`도 포함(판단기가 고를 때만 묻고, 마무리 판정엔 안 씀).
      필수 항목(상황·감정·생각·기준·대처행동)을 다 묻거나 정리 시작 뒤 `FLOW_DEEP_MAX_TURNS`(9)턴을 넘기면
-     마무리로 갑니다. 판단기 `wrap`은 자유 대화에서만 씁니다.
+     마무리로 갑니다. 판단기 `wrap`은 자유 대화와 위험한 말이 나온 대화에서만 씁니다.
    - 자유 대화: 첫 말 메모, 짧고 흐린 답이면 문 열기, 사용자 말 `FLOW_MAX_TURNS`(14)번째부터
      짧은 답이면 마무리 질문, +8번째에는 노아가 먼저 끝냄. 마무리를 한 번 거절하면 다음엔
      묻지 않고 먼저 끝냄(거절 뒤 3턴은 마무리를 꺼내지 않음).
@@ -274,9 +271,13 @@ Client                              Server
      서버가 세션을 종료합니다.
    - 판단기 실패·타임아웃은 빈 판단으로 진행합니다(첫 말 메모, 길이 상한 등 서버 규칙은 동작).
      단 마무리 직전에 판단기가 실패하면 동의 여부를 모르므로 끝내지 않고 보류합니다.
-     `risk`는 흐름을 멈추는 안전 메모(109 안내, 이모지 없음)만 붙입니다. 나온 항목(`covered`)·바람·정리 제안 신호(`signals`)를 쌓고 단계는 그대로 두며
-     (정리 제안에 답할 차례였다면 제안은 거두고 자유 대화로 돌아감), 이 턴에는 고르기 질문·감정 말 고쳐 쓰기를 하지 않습니다
+     `risk`는 흐름을 멈추는 안전 메모(109 안내, 이모지 없음)만 붙입니다. 한 번이라도 나오면 턴 성공과 상관없이 `flow_state.risk`에 바로 남아 분석 카드의 위험 표시(`risk_flag`)에 쓰입니다. 나온 항목(`covered`)·바람·정리 제안 신호(`signals`)를 쌓고 단계는 그대로 두며
+     (정리 제안에 답할 차례였거나 마무리 중이었다면 거두고 자유 대화로 돌아감), 이 턴에는 고르기 질문·감정 말 고쳐 쓰기를 하지 않습니다
      ("~해서가 아니라" 고쳐 말하기만 고쳐 씀, 데모와 같음).
+     판단기는 `risk`를 방금 한 말만 보고 정합니다. 새 위험 신호가 없으면 바로 다음 턴은 안내를 되풀이하지 않고 사용자의 얘기를 따라가고(`AFTER_SAFETY`),
+     그다음부터 평소 흐름으로 돌아갑니다. 사용자가 그만하려 하면 단계와 상관없이 마무리를 묻고, 끝인사에서 109를 한 번 더 안내한 뒤 닫습니다.
+     이런 대화는 노아가 먼저 끝내지 않고(길이 상한도 위험한 말 뒤 3턴은 미루고 그다음엔 묻기만 함), 흐름이 종료를 지시한 턴이 아니면 `[[CONFIRM_CLOSE]]`가 와도 닫지 않습니다.
+     판단기가 실패하면 사용자가 직접 한 말(`risk.py`)로 대신 판단하고, 안전 안내 바로 다음 턴이면 한 번 더 안내합니다.
    - 노아가 받는 이력(`WS_HISTORY_TURNS`)이 잘린 대화에서는 판단기의 `context`를
      `기억할 앞 이야기(다시 말하지 않기): ...`로 메모 맨 앞에 넣습니다(종료 턴 제외).
    - `message_start`는 판단기 호출 전에 보냅니다(판단이 길어도 클라이언트가 입력 중 표시 가능).
@@ -351,7 +352,7 @@ async for chunk in provider.stream_chat(messages, ...):
 
 모델명(`LLM_MODEL`)이 환경변수로 설정되지 않은 경우, 모든 LLM 호출이
 `app/core/llm_settings.get_llm_settings()`를 통해 코드 기본값 `DEFAULT_LLM_MODEL`(현재 `gpt-6-luna`)로 폴백합니다.
-기능별 설정(출력 상한·타임아웃)은 `app/core/llm/providers.py`의 `_CHAT`/`_CARD`/`_TASK`/`_DESIRE`에 있고,
+기능별 설정(출력 상한·타임아웃)은 `app/core/llm/providers.py`의 `_CHAT`/`_CARD`/`_DESIRE`에 있고,
 `effective_llm_models()`가 기능별 실제 모델을 계산해 서버 시작 로그에 남깁니다.
 `desire` 서비스의 `NEED_CARD_MODEL`(레거시 이름)은 `LLM_MODEL`이 없을 때만 쓰입니다.
 
@@ -371,8 +372,6 @@ async for chunk in provider.stream_chat(messages, ...):
     │
     ▼
 LLM 호출 (스트리밍) → EmotionStep(assistant) DB 저장
-    │
-    ├──> (판단기 흐름이 꺼져 있고 액티비티 턴이면) 태스크 추천 자동 실행 → Task DB 저장 → task_recommend_ok 전송
     │
     ▼
 세션 종료 (close 메시지 또는 [[CONFIRM_CLOSE]] 자동 감지)

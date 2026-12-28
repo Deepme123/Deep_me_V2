@@ -19,6 +19,19 @@
 - 레포 Secrets: `ORACLE_PROD_SSH_KEY`. Discord 알림은 `DISCORD_WEBHOOK_URL_ORACLE_PROD`가 있을 때만 운영 채널로 보낸다(라벨 `[운영]`). 운영 알림에는 직전 성공 배포 이후 커밋 제목(머지 커밋 제외)을 "변경 내역"으로 붙인다(`deploy/oracle-test/changes.jq`, #165).
 - VM 호스트 키는 `known_hosts`에 고정했다. VM을 다시 만들면 `ssh-keyscan -t ed25519 api.deepme.site`로 갱신한다.
 
+## 웹서버(Caddy)와 앱 유닛
+
+이 폴더의 `Caddyfile`·`deepme-prod.service`가 VM의 `/etc/caddy/Caddyfile`·`/etc/systemd/system/deepme-prod.service`다. 설치·반영은 테스트 서버 README의 같은 절을 따르고 앱 유닛 이름만 `deepme-prod`로 바꾼다. Caddy 업데이트 작업(`deepme-caddy-update.*`)은 `deploy/oracle-test/`의 파일을 이름 그대로 설치한다.
+업데이트가 미뤄지거나 실패하면 Discord 오류 채널로 알리도록 하나를 더 설치한다(아래 "백업"의 `deepme-alert` 설치가 먼저다):
+
+```bash
+sudo install -d -m 755 /etc/systemd/system/deepme-caddy-update.service.d
+sudo install -m 644 deepme-caddy-update-alert.conf /etc/systemd/system/deepme-caddy-update.service.d/alert.conf
+sudo systemctl daemon-reload
+```
+
+`prod.env`의 `CORS_ALLOW_ORIGINS`는 정식 웹 `https://deepme.site`만 둔다(쿠키 인증의 출처 검사도 이 목록을 쓴다). 로컬 웹·웹 프리뷰·감정대화 테스트 페이지는 테스트 서버를 부른다.
+
 ## DB 계정
 
 사용자 대화 원문이 평문으로 저장되므로 DB에 닿는 권한을 나눈다.

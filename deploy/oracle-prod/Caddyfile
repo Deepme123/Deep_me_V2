@@ -1,0 +1,11 @@
+# deepme 운영 서버. 앱은 systemd deepme-prod.service(127.0.0.1:8000).
+{
+	servers {
+		# HTTP/3는 끈다. 방화벽이 UDP 443을 열지 않아 알려도 연결되지 않는다(#200).
+		protocols h1 h2
+	}
+}
+
+api.deepme.site {
+	reverse_proxy 127.0.0.1:8000
+}

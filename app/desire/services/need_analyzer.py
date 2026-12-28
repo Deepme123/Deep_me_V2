@@ -35,6 +35,7 @@ Definitions:
 - True: honesty, authenticity, directness, facts as they are.
 - Peace: calm, balance, rest, absence of conflict.
 - Grow: learning, challenge, improvement, stretching limits.
+Score each need on a 0-100 scale, not 0-10 (100 = dominant throughout the conversation, 0 = no sign of it).
 Scores should align with ranks (higher rank => higher score) and reflect only the provided conversation."""
 
 USER_PROMPT_TEMPLATE = """\
@@ -45,8 +46,7 @@ Conversation:
 ---
 {personalization_section}Rules:
 - Include exactly one entry for every need code: Choice, Safe, Together, Fun, Meaning, True, Peace, Grow.
-- Rank 1 means the most dominant need in this conversation context, 8 the least.
-- For every need, write "rationale" in Korean (2~3문장): 대화 속 어떤 발화·맥락에서 이 욕구가 드러났는지 구체적으로 설명할 것. 일반론 금지, 이 대화에 실제로 나타난 신호에 근거할 것."""
+- Rank 1 means the most dominant need in this conversation context, 8 the least."""
 
 RESPONSE_JSON_SCHEMA = LLMJsonSchema(
     name="need_analysis",
@@ -60,12 +60,11 @@ RESPONSE_JSON_SCHEMA = LLMJsonSchema(
                 "items": {
                     "type": "object",
                     "additionalProperties": False,
-                    "required": ["code", "score", "rank", "rationale"],
+                    "required": ["code", "score", "rank"],
                     "properties": {
                         "code": {"type": "string", "enum": NEED_CODES},
                         "score": {"type": "integer", "minimum": 0, "maximum": 100},
                         "rank": {"type": "integer", "minimum": 1, "maximum": 8},
-                        "rationale": {"type": "string"},
                     },
                 },
             }
@@ -82,7 +81,6 @@ class LLMNeedItem(BaseModel):
     code: NeedCode
     score: int = Field(ge=0, le=100)
     rank: int = Field(ge=1, le=8)
-    rationale: str = ""
 
     @model_validator(mode="after")
     def clamp_values(self) -> "LLMNeedItem":
@@ -113,23 +111,20 @@ def _build_need_scores(items: List[LLMNeedItem]) -> List[NeedScore]:
         if item.rank < current.rank or (item.rank == current.rank and item.score > current.score):
             best_by_code[item.code] = item
 
-    ordered = [
-        (item.code, item.score, item.rationale)
-        for item in sorted(
-            best_by_code.values(),
-            key=lambda item: (item.rank, -item.score, item.code.value),
-        )
-    ]
+    ranked = sorted(best_by_code.values(), key=lambda item: (item.rank, -item.score, item.code.value))
+    # LLM이 아래 순위에 더 높은 점수를 줄 때가 있다. 순위를 기준으로 삼고 점수만 큰 순서로 다시 나눈다.
+    scores = sorted((item.score for item in ranked), reverse=True)
+    ordered = [(item.code, score) for item, score in zip(ranked, scores)]
     # LLM이 코드를 겹쳐 주면 빠진 욕구가 생긴다. LLMNeedItem은 rank 1~8만 받으므로 검증 모델을
     # 거치지 않고 맨 뒤에 붙인다(최종 rank는 아래에서 다시 매긴다).
-    ordered += [
-        (code, DEFAULT_NEED_SCORE, "Added by server because the model omitted this need.")
-        for code in NeedCode
-        if code not in best_by_code
-    ]
+    missing = [code for code in NeedCode if code not in best_by_code]
+    if missing:
+        logger.warning("LLM omitted needs, filled with default score: %s", ", ".join(c.value for c in missing))
+    filler = min([DEFAULT_NEED_SCORE, *scores[-1:]])
+    ordered += [(code, filler) for code in missing]
 
     needs: List[NeedScore] = []
-    for idx, (code, score, rationale) in enumerate(ordered, start=1):
+    for idx, (code, score) in enumerate(ordered, start=1):
         meta = NEEDS_METADATA[code]
         needs.append(
             NeedScore(
@@ -138,7 +133,6 @@ def _build_need_scores(items: List[LLMNeedItem]) -> List[NeedScore]:
                 label_en=meta["label_en"],
                 score=score,
                 rank=idx,
-                rationale=rationale,
             )
         )
 

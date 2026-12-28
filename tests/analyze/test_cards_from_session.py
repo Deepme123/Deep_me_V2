@@ -17,6 +17,8 @@ from app.analyze import models as m
 from app.analyze import schemas as sc
 from app.analyze.services import card_store
 from app.backend.models.user import User
+from app.backend.services.convo_flow import default_flow_state
+from app.backend.services.ws_session_service import mark_session_risk, save_flow_state
 from app.core.models.emotion import EmotionSession, EmotionStep
 
 
@@ -86,6 +88,44 @@ def test_creates_card_and_fills_session_summary(db, monkeypatch):
     assert len(db.exec(select(m.AnalysisCard)).all()) == 1
     sess = db.get(EmotionSession, session_id)
     assert (sess.emotion_label, sess.topic, sess.trigger_summary) == ("불안", "불안 패턴 요약", "회의 전")
+
+
+@pytest.mark.parametrize(
+    "said, flow_state, expected",
+    [
+        ("요즘 계속 불안해", None, (False, None)),
+        ("요즘 계속 불안해", {"risk": False}, (False, None)),
+        ("잠들고 안 깼으면", {"risk": True}, (True, "MEDIUM")),
+        ("사라지고 싶어", None, (True, "MEDIUM")),
+    ],
+)
+def test_risk_comes_from_judge_and_user_words_not_card_text(db, monkeypatch, said, flow_state, expected):
+    session_id = _session_with_steps(db, [("user", said, ""), ("assistant", "", "자살예방상담전화 109가 있어")])
+    sess = db.get(EmotionSession, session_id)
+    sess.flow_state = flow_state
+    db.add(sess)
+    db.commit()
+    monkeypatch.setattr(
+        card_store, "analyze_dialogue_to_card", lambda **_kwargs: sc.CardCreate(summary="우울하고 힘들어 포기했어")
+    )
+
+    card = _generate(db, session_id)
+
+    assert (card.risk_flag, card.risk_level) == expected
+
+
+def test_risk_mark_survives_later_flow_state_saves(db, monkeypatch):
+    session_id = _session_with_steps(db, DIALOGUE)
+    save_flow_state(db, session_id, {"flow": "자유"})
+    mark_session_risk(db, session_id)
+    assert db.get(EmotionSession, session_id).flow_state == {"flow": "자유", "risk": True}
+    save_flow_state(db, session_id, default_flow_state())  # 상태를 못 읽어 기본값으로 저장하는 턴
+    monkeypatch.setattr(card_store, "analyze_dialogue_to_card", lambda **_kwargs: sc.CardCreate(summary="요약"))
+
+    card = _generate(db, session_id)
+
+    assert (card.risk_flag, card.risk_level) == (True, "MEDIUM")
+    assert db.get(EmotionSession, session_id).flow_state == {**default_flow_state(), "risk": True}
 
 
 def test_empty_or_non_dialogue_session_raises_400_without_llm(db, monkeypatch):

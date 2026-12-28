@@ -19,7 +19,6 @@ MSG_MESSAGE = "message"
 MSG_CLOSE = "close"
 MSG_CONFIRM_CLOSE = "confirm_close"
 MSG_CANCEL_CLOSE = CANCEL_CLOSE_MESSAGE_TYPE
-MSG_TASK_RECOMMEND = "task_recommend"
 MSG_PING = "ping"
 MSG_PONG = "pong"
 

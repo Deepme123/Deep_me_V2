@@ -10,6 +10,7 @@
     └─────────(끝인사 직전 end_ok=아니오)──── 마무리(핵심→바람→해주고픈말→마무리→끝인사)
   자유 → 마무리: 판단기 wrap, 사용자 말 FLOW_MAX_TURNS 이상(짧은 답), +8(노아가 먼저 끝냄).
   단계 → 마무리: 필수 항목을 다 묻거나, 정리 시작 뒤 FLOW_DEEP_MAX_TURNS를 넘김.
+  위험한 말이 나온 턴은 안전 안내만 하고, 그 뒤에는 판단기 wrap이면 단계와 상관없이 마무리로 간다.
 """
 from __future__ import annotations
 
@@ -18,7 +19,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Optional
 
+from app.analyze.services import risk as explicit_risk
 from app.backend.services.flow_phrases import (
+    AFTER_SAFETY,
     ASK_HINT,
     CANCEL_CLOSE,
     DECLINED,
@@ -30,7 +33,9 @@ from app.backend.services.flow_phrases import (
     SAFETY,
     THREAD_NO_GUESS,
     WRAP_CLOSE_LIGHT,
+    WRAP_CLOSE_SAFE,
     WRAP_END_FIRST,
+    WRAP_END_SAFE,
     WRAP_GOAL,
     WRAP_LIGHT,
     WRAP_ORDER,
@@ -56,8 +61,11 @@ REQUIRED_ITEMS = ORDER_AUTO
 
 _WRAP_STEPS = tuple(WRAP_GOAL)
 ENDING_STEPS = ("끝인사", "먼저끝내기")
-# 판단기 risk 턴의 단계 이름(WS는 이 턴에 고르기 질문·감정 말 고쳐 쓰기를 하지 않는다).
+# 위험한 말이 나온 턴과 그다음 턴의 단계 이름.
 STAGE_SAFETY = "안전"
+STAGE_AFTER_SAFETY = "안전 이후"
+# 위험한 말이 나온 뒤 이만큼의 사용자 말 동안은 길이 상한으로 대화를 마무리하지 않는다.
+RISK_CAP_GRACE_TURNS = 3
 
 # 노아가 같은 어미를 반복하지 않도록, 직전 답에 쓰인 어미를 알려 준다.
 # 뒤에 한글 음절이 이어지지 않으면 어미로 본다(좋겠다는·같아요는 아님, 구나🌙·겠다ㅋㅋ는 어미).
@@ -92,7 +100,10 @@ _INT_DEFAULTS: dict[str, int] = {
     "wrap_hold": 0,
     "end_refusals": 0,
     "wrap_block_until": 0,
+    "risk_at": -9,  # 마지막으로 위험한 말이 나온 사용자 말 번호
 }
+# 위험 턴이 버려져 번호를 모르고 세션의 risk 표시만 남은 경우.
+_RISK_TURN_UNKNOWN = -1
 
 
 # ── 저장되는 상태(JSON) ─────────────────────────────────────────────
@@ -129,6 +140,8 @@ def normalize_flow_state(raw: Any) -> dict[str, Any]:
         val = raw.get(key)
         if isinstance(val, int) and not isinstance(val, bool):
             state[key] = val
+    if raw.get("risk") is True:
+        state["risk_at"] = max(state["risk_at"], _RISK_TURN_UNKNOWN)
     state["declined"] = raw.get("declined") is True
     wrap = raw.get("wrap")
     if isinstance(wrap, list) and wrap and all(w in _WRAP_STEPS for w in wrap):
@@ -181,6 +194,13 @@ class FlowDecision:
     note: str = ""                 # 흐름이 바뀐 사유(로그용)
     dropped: tuple[str, ...] = ()  # 노아 대사처럼 보여 버린 판단기 칸
     avoid_endings: tuple[str, ...] = ()  # 메모로 이번 답에 쓰지 말라고 한 어미(답 검사용)
+    # 상담전화를 안내하는 턴: 답에서 안내가 빠지지 않게 고르기 질문·감정 말 고쳐 쓰기를 하지 않는다.
+    gives_hotline: bool = False
+
+    @property
+    def ignores_close_token(self) -> bool:
+        """위험한 말이 나온 대화는 흐름이 종료를 지시한 턴에만 닫는다(노아가 붙인 토큰으로는 닫지 않음)."""
+        return not self.close_ordered and self.state.get("risk_at", -9) >= _RISK_TURN_UNKNOWN
 
 
 # ── 한 턴 결정 ──────────────────────────────────────────────────────
@@ -209,6 +229,7 @@ class _Flow:
     wrap_hold: int
     end_refusals: int
     wrap_block_until: int
+    risk_at: int
     dropped: list[str] = field(default_factory=list)
 
     @classmethod
@@ -238,8 +259,13 @@ class _Flow:
     def next_wrap_step(self) -> str:
         return _next_wrap_step({"wrap": self.wrap, "wrap_idx": self.wrap_idx})
 
+    @property
+    def had_risk(self) -> bool:
+        return self.risk_at >= _RISK_TURN_UNKNOWN
+
     def start_wrap(self, uc: int, *, deep: bool, forced: bool = False) -> None:
-        if not deep and (forced or self.end_refusals >= 1):
+        # 위험한 말이 나온 대화는 노아가 먼저 끝내지 않고 항상 묻는다.
+        if not deep and not self.had_risk and (forced or self.end_refusals >= 1):
             self.wrap = list(WRAP_END_FIRST)
         elif deep:
             self.wrap = [
@@ -266,7 +292,9 @@ def decide_flow(
     - user_count: 이번 말을 포함한 사용자 발화 수.
     - 판단 실패(None): 빈 판단으로 진행한다. 첫 말 메모, 길이 상한 같은 서버 규칙은 판단기 없이도
       돌고, 마무리 동의 여부를 모르는 '끝인사' 직전에는 세션을 끝내지 않고 보류한다.
-    - risk: 흐름을 멈추는 안전 메모만 붙인다. 나온 항목·바람·정리 제안 신호를 쌓고 단계는 그대로 둔다(데모와 같다).
+    - risk: 흐름을 멈추는 안전 메모만 붙인다. 나온 항목·바람·정리 제안 신호를 쌓고 단계는 그대로 둔다.
+      마무리 중이었다면 거둔다(안전 안내에 대한 "응"을 마무리 동의로 읽고 닫지 않게).
+      판단기가 실패하면 사용자가 직접 한 말(risk.assess)로 대신 판단한다.
     """
     st0 = normalize_flow_state(state)
     failed = judge is None
@@ -277,7 +305,8 @@ def decide_flow(
     # 이번 턴 시작 시점의 상태로 정해지는 값(판단기에 보낸 [남은 항목]과 같은 기준)
     ask_wish = S.next_wrap_step() == "바람"
 
-    if failed and S.wrap and S.next_wrap_step() == "끝인사":
+    risky = J.risk or (failed and explicit_risk.assess([text])[0])
+    if failed and not risky and S.wrap and S.next_wrap_step() == "끝인사":
         return _finish(S, HOLD_CLOSE, "끝인사 보류", text, last_noah_text, J, uc, "판단기 실패로 마무리 보류")
 
     S.covered |= set(J.covered)
@@ -285,13 +314,24 @@ def decide_flow(
         S.covered.add("바람")
     if J.offer:
         S.signals += 1
-    if J.risk:
+    if risky:
         # 정리 제안에 답할 차례였다면 제안은 거둔다(다음 말을 수락으로 읽지 않게). 다시 제안하지는 않는다.
         if S.flow == FLOW_OFFERED:
             S.flow = FLOW_FREE
-        return FlowDecision(
-            _wrap_memo([f"이번에 할 것: {SAFETY}", "이모지 없음"]), S.to_state(), stage=STAGE_SAFETY
-        )
+        if S.wrap:
+            S.flow, S.wrap, S.wrap_idx = FLOW_FREE, None, 0
+        S.risk_at = uc
+        return _safety_decision(S)
+
+    if S.had_risk:
+        just_after = uc == S.risk_at + 1
+        if failed and just_after:
+            return _safety_decision(S)  # 안전 안내에 뭐라고 답했는지 모르니 한 번 더 안내한다.
+        if J.wrap and uc >= S.wrap_block_until and S.next_wrap_step() not in ("마무리", "끝인사"):
+            S.flow = FLOW_FREE
+            S.start_wrap(uc, deep=False)
+        elif just_after:
+            return _finish(S, f"이번에 할 것: {AFTER_SAFETY}", STAGE_AFTER_SAFETY, text, last_noah_text, J, uc, "")
 
     read = J.read.strip()
     thread = J.thread.strip()
@@ -359,8 +399,9 @@ def decide_flow(
 
     # 마무리 밖에서 노아가 마무리를 물었고 사용자가 동의 → 종료 메모(노아가 토큰을 붙여야 끝난다).
     if not S.wrap and J.wants_close:
+        parts = [f"이번에 할 것: {WRAP_END_SAFE}", "이모지 없음"] if S.had_risk else []
         return FlowDecision(
-            "[진행 메모: 대화 종료]", S.to_state(), close_ordered=True, stage="종료 동의", note=note
+            _wrap_memo([*parts, "대화 종료"]), S.to_state(), close_ordered=True, stage="종료 동의", note=note, gives_hotline=S.had_risk
         )
 
     if not S.wrap and S.flow == FLOW_FREE:
@@ -390,7 +431,11 @@ def decide_flow(
     elif S.wrap:
         w = S.next_wrap_step()
         step = w
-        goal = WRAP_CLOSE_LIGHT if (w == "마무리" and S.flow != FLOW_DEEP) else WRAP_GOAL[w]
+        goal = WRAP_GOAL[w]
+        if S.had_risk and w in ENDING_STEPS:
+            goal = WRAP_END_SAFE
+        elif w == "마무리" and S.flow != FLOW_DEEP:
+            goal = WRAP_CLOSE_SAFE if S.had_risk else WRAP_CLOSE_LIGHT
         memo = f"이번에 할 것: {goal}"
         if w == "핵심" and insight:
             memo += f" / 짚어 줄 것: {insight}"
@@ -403,9 +448,16 @@ def decide_flow(
     return _finish(S, memo, step, text, last_noah_text, J, uc, note, read=read)
 
 
+def _safety_decision(S: _Flow) -> FlowDecision:
+    return FlowDecision(
+        _wrap_memo([f"이번에 할 것: {SAFETY}", "이모지 없음"]), S.to_state(), stage=STAGE_SAFETY, gives_hotline=True
+    )
+
+
 def _free_turn(S, J, text, uc, thread, deeper, insight, use_insight, use_deeper, need_open, cancelled, note):
     max_t = max(1, FLOW_MAX_TURNS)
     memo, step = "", "대화"
+    cap_ok = uc >= S.wrap_block_until and uc - S.risk_at > RISK_CAP_GRACE_TURNS
 
     if (
         not cancelled
@@ -421,9 +473,9 @@ def _free_turn(S, J, text, uc, thread, deeper, insight, use_insight, use_deeper,
         S.start_wrap(uc, deep=False)
     # 상한은 두 단계. 상한(기본 14)엔 사용자가 짧게 답할 때만 마무리를 묻고,
     # 상한+8에서만 노아가 먼저 끝낸다.
-    elif uc >= max(max_t + FORCE_END_EXTRA_TURNS, S.wrap_block_until):
+    elif cap_ok and uc >= max_t + FORCE_END_EXTRA_TURNS:
         S.start_wrap(uc, deep=False, forced=True)
-    elif uc >= max(max_t, S.wrap_block_until) and len(text) < 15 and not J.offer:
+    elif cap_ok and uc >= max_t and len(text) < 15 and not J.offer:
         S.start_wrap(uc, deep=False)
     elif note == "제안 넘김":
         memo, step = f"이번에 할 것: {DECLINED}", "제안 넘김 후"
@@ -493,7 +545,7 @@ def _finish(S, memo, step, text, last_noah_text, J, uc, note, *, read: str = "")
     avoid = endings_in(last_noah_text) if uc > 1 else []
     if avoid:
         memo = _join(memo, f"이번엔 {', '.join(f'~{k}' for k in avoid)} 쓰지 않기")
-    emoji_ok = uc <= 2 or step in ("마무리", "끝인사", "먼저끝내기")
+    emoji_ok = not S.had_risk and (uc <= 2 or step in ("마무리", "끝인사", "먼저끝내기"))
     memo = _join(memo, "이모지 하나" if emoji_ok else "이모지 없음")
     if ending:
         memo = _join(memo, "대화 종료")
@@ -508,4 +560,5 @@ def _finish(S, memo, step, text, last_noah_text, J, uc, note, *, read: str = "")
         note=note,
         dropped=tuple(S.dropped),
         avoid_endings=tuple(avoid),
+        gives_hotline=ending and S.had_risk,
     )

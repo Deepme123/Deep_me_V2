@@ -7,7 +7,7 @@ from uuid import UUID
 from sqlmodel import Session, select
 
 from app.db.session import session_scope
-from app.core.models.emotion import EmotionSession, EmotionStep
+from app.core.models.emotion import EmotionSession, EmotionStep, session_has_risk
 from app.backend.schemas.emotion import EmotionCloseRequest
 from app.backend.services.convo_policy import ACTIVITY_STEP_TYPE, is_activity_turn
 from app.backend.services.ws_utils import transcript_rows_to_conversation
@@ -238,6 +238,18 @@ def save_flow_state(db: Session, session_id: UUID, state: dict) -> None:
     if not session:
         return
     # JSON 컬럼은 같은 dict 객체 내부 변경을 감지하지 못하므로 새 dict로 교체한다.
-    session.flow_state = dict(state)
+    # risk는 흐름 규칙이 다루지 않는 값이라 mark_session_risk가 남긴 기록을 여기서 지우지 않는다.
+    kept = {"risk": True} if session_has_risk(session) else {}
+    session.flow_state = {**state, **kept}
+    db.add(session)
+    db.commit()
+
+
+def mark_session_risk(db: Session, session_id: UUID) -> None:
+    """판단기가 위험으로 본 세션임을 남긴다(분석 카드의 위험 표시용). 한 번 남기면 지우지 않는다."""
+    session = db.get(EmotionSession, session_id)
+    if not session:
+        return
+    session.flow_state = {**(session.flow_state or {}), "risk": True}
     db.add(session)
     db.commit()

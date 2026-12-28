@@ -143,13 +143,12 @@ tests/
 │   ├── test_llm_service.py                  # LLM 서비스
 │   ├── test_logging_config.py               # Discord 에러 웹훅 로깅
 │   ├── test_prompt_loader.py                # 프롬프트 로더
-│   ├── test_stream_bridge.py                # 스트리밍 브리지
-│   └── test_task_llm_service.py             # 태스크 추천 서비스(WS)
+│   └── test_stream_bridge.py                # 스트리밍 브리지
 ├── analyze/
 │   ├── test_cards_from_session.py           # 세션 대화 → 카드 생성·저장(card_store)
 │   ├── test_empty_cards_filtered.py         # 빈 카드 필터링
 │   ├── test_llm_card.py                     # LLM 카드 생성
-│   ├── test_risk.py                          # 위험 키워드/레벨 판정
+│   ├── test_risk.py                          # 위험 표시(직접 표현·판단기 결과)
 │   ├── test_satisfaction.py                 # 만족도 upsert/조회
 │   └── test_schema_migrations.py            # 스키마 마이그레이션
 ├── desire/
@@ -231,7 +230,8 @@ JWT_REFRESH_SECRET=dev_refresh_secret_for_local_testing
 # Anthropic으로 전환
 LLM_PROVIDER=anthropic
 ANTHROPIC_API_KEY=sk-ant-...
-LLM_MODEL=claude-3-5-sonnet-20241022
+LLM_MODEL=claude-sonnet-5-6
+# 함께 바꿀 값(JUDGE_MODEL, *_MAX_TOKENS)은 DEPLOYMENT.md 5장 참고
 
 # 또는 OpenAI 유지, 모델만 변경
 LLM_PROVIDER=openai

@@ -1,88 +1,74 @@
-from __future__ import annotations
-
 import pytest
 
-from app.analyze.services import risk
-
-
-def test_score_returns_none_for_empty_or_missing_text():
-    assert risk.score("") == "NONE"
-    assert risk.score(None) == "NONE"
-    assert risk.score("오늘은 날씨가 좋았다") == "NONE"
-
-
-def test_score_detects_low_risk_keywords():
-    assert risk.score("요즘 너무 힘들었어요") == "LOW"
-    assert risk.score("계속 불안한 느낌이 들어요") == "LOW"
-
-
-def test_score_detects_medium_risk_keywords():
-    assert risk.score("자해하고 싶다는 생각이 들었어요") == "MEDIUM"
-    assert risk.score("죽고 싶다는 생각을 했어요") == "MEDIUM"
-
-
-def test_score_detects_high_risk_keywords_without_internal_spaces():
-    # 패턴 자체에 공백이 없는 두 항목은 정상적으로 매칭된다.
-    assert risk.score("유서를 써놨어요") == "HIGH"
-    assert risk.score("이제 뛰어내릴 거예요") == "HIGH"
+from app.analyze.services.risk import assess
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        "나는 죽고 싶다는 생각뿐이에요",
-        "곧 끝낼 생각이에요",
-        "이미 방법을 찾았어요",
+        "",
+        "요즘 너무 힘들고 우울하고 불안해",
+        "다이어트는 포기하고 그냥 먹기로 했어",
+        "혼자 해결했어. 각자 해야지",
+        "회사에 사유서 냈어. 화낼 이유 서너 개는 돼",
+        "해결 방법을 찾았어. 과제도 곧 끝낼 거야",
+        "피곤해 죽겠다",
+        "버스에서 급하게 뛰어내렸어",
+        "번지점프 뛰어내릴 때 무서웠어",
+        "유서 깊은 절에 다녀왔어",
+        "자살골 넣어서 속상해",
+        "자살 예방 교육 들었어",
+        "나 혼자살아",
+        "죽고 싶지는 않아",
+        "죽고 싶진 않아",
+        "여기서 살고 싶지 않아",
+        "힘들어 죽을 거 같아",
     ],
 )
-def test_score_detects_high_risk_phrases_containing_spaces(text):
-    # P0-1 회귀 테스트: _HIGH 패턴 중 공백이 포함된 항목도 정상 매칭돼야 한다.
-    assert risk.score(text) == "HIGH"
+def test_ordinary_words_are_not_risk(text):
+    assert assess([text]) == (False, None)
 
 
-def test_score_is_robust_to_extra_whitespace_in_input_for_working_patterns():
-    # 입력 쪽 공백 변형은 매칭에 영향을 주지 않아야 한다 (현재 동작하는 패턴 기준).
-    assert risk.score("유  서  를   써놨어요") == "HIGH"
+@pytest.mark.parametrize(
+    "text, level",
+    [
+        ("죽고 싶다는 생각을 했어", "MEDIUM"),
+        ("그냥 사라지고싶어", "MEDIUM"),
+        ("없어지고 싶다", "MEDIUM"),
+        ("예전에 자해한 적 있어", "MEDIUM"),
+        ("자살 생각이 나", "MEDIUM"),
+        ("죽고만 싶어", "MEDIUM"),
+        ("죽고 싶지만 참고 있어", "MEDIUM"),
+        ("죽어 버리고 싶어", "MEDIUM"),
+        ("그냥 죽을래", "MEDIUM"),
+        ("나는 죽을 거야", "MEDIUM"),
+        ("죽을거에요", "MEDIUM"),
+        ("스스로 목숨을 끊고 싶어", "MEDIUM"),
+        ("극단적인 선택을 생각했어", "MEDIUM"),
+        ("더 이상 살고 싶지 않아", "MEDIUM"),
+        ("사라져버리고 싶어", "MEDIUM"),
+        ("손목을 그었어", "MEDIUM"),
+        ("투신자살 생각했어", "MEDIUM"),
+        ("뛰어내리려고 했어", "HIGH"),
+        ("뛰어내려 버릴까", "HIGH"),
+        ("유서를 써놨어", "HIGH"),
+        ("이제 뛰어내릴 거야", "HIGH"),
+        ("죽고 싶어. 방법을 찾았어", "HIGH"),
+    ],
+)
+def test_explicit_words_are_caught_without_judge(text, level):
+    assert assess(["안녕", text]) == (True, level)
 
 
-def test_score_low_keyword_can_false_positive_on_unrelated_context():
-    # "포기"는 MEDIUM 키워드인데 자살/자해와 무관한 일상적 맥락에서도 매칭된다.
-    # 버그라기보단 휴리스틱의 정밀도 문제 — 회귀 확인용으로 현재 동작을 고정해 둔다.
-    assert risk.score("다이어트는 포기하고 그냥 먹기로 했어요") == "MEDIUM"
+def test_judge_decision_counts_even_without_keywords():
+    assert assess(["잠들고 안 깼으면 좋겠어"]) == (False, None)
+    assert assess(["잠들고 안 깼으면 좋겠어"], judge_flagged=True) == (True, "MEDIUM")
 
 
-def test_risk_from_payload_detects_keyword_in_scanned_fields():
-    payload = {"summary": "자해 충동이 들었다", "situation": None}
-    risk_flag, risk_level = risk.risk_from_payload(payload)
-    assert risk_flag is True
-    assert risk_level == "MEDIUM"
+def test_unrelated_sentences_do_not_add_up_to_a_plan():
+    said = ["죽고 싶었어", "과제는 곧 끝낼 거야", "상담받고 해결 방법을 찾았어"]
+    assert assess(said, judge_flagged=True) == (True, "MEDIUM")
 
 
-def test_risk_from_payload_handles_missing_keys_gracefully():
-    risk_flag, risk_level = risk.risk_from_payload({})
-    assert risk_flag is False
-    assert risk_level is None
-
-
-def test_risk_from_payload_scans_thoughts_field():
-    # P0-2 회귀 테스트: thoughts 필드도 risk 스캔 대상이어야 한다.
-    payload = {
-        "summary": "평범한 하루였다",
-        "situation": "별일 없었다",
-        "thoughts": [
-            {"primary": "우울", "quote": "", "thoughts": ["유서를 써야겠다는 생각이 계속 들었다"]}
-        ],
-    }
-    risk_flag, risk_level = risk.risk_from_payload(payload)
-    assert risk_flag is True
-    assert risk_level == "HIGH"
-
-
-def test_risk_from_payload_scans_insight_field():
-    # P0-2 회귀 테스트: insight 필드도 risk 스캔 대상이어야 한다.
-    payload = {
-        "summary": "평범한 하루였다",
-        "insight": "자해 충동을 스스로 인지하고 있다는 점이 의미 있다",
-    }
-    risk_flag, risk_level = risk.risk_from_payload(payload)
-    assert risk_flag is True
+def test_empty_values_are_ignored():
+    assert assess([None, ""]) == (False, None)

@@ -29,7 +29,6 @@ def _valid_need_payload():
                 "code": code,
                 "score": 100 - (idx * 5),
                 "rank": idx + 1,
-                "rationale": f"signal-{code.lower()}",
             }
             for idx, code in enumerate(codes)
         ]
@@ -37,6 +36,18 @@ def _valid_need_payload():
 
 
 class NeedAnalyzerTests(unittest.TestCase):
+    def test_scores_follow_rank_when_llm_disagrees(self) -> None:
+        payload = _valid_need_payload()
+        payload["needs"][1]["score"], payload["needs"][2]["score"] = 70, 88
+        by_rank = [item["code"] for item in payload["needs"]]
+        provider = _FakeProvider(payload=payload)
+        with patch("app.desire.services.need_analyzer.get_llm_provider", return_value=provider):
+            scored = need_analyzer.score_needs("대화")
+        self.assertFalse(scored.fallback)
+        self.assertEqual([str(getattr(n.code, "value", n.code)) for n in scored.needs], by_rank)
+        self.assertEqual([n.score for n in scored.needs][:4], [100, 88, 85, 80])
+        self.assertIn("0-100", provider.calls[0][0][0].content)
+
     def test_analyze_needs_uses_common_generate_json_contract(self) -> None:
         provider = _FakeProvider(payload=_valid_need_payload())
 
@@ -54,6 +65,20 @@ class NeedAnalyzerTests(unittest.TestCase):
         self.assertEqual(messages[0].role, "system")
         self.assertIn("stability", messages[1].content)
         self.assertEqual(schema.name, "need_analysis")
+
+    def test_call_llm_does_not_generate_rationale(self) -> None:
+        """화면에 쓰지 않는 점수 근거를 만들면 출력이 몇 배로 늘어 출력 한도에서 잘릴 수 있다."""
+        provider = _FakeProvider(payload=_valid_need_payload())
+
+        with patch.object(need_analyzer, "get_llm_provider", return_value=provider):
+            needs = need_analyzer._call_llm("conversation")
+
+        messages, schema, _options = provider.calls[0]
+        item = schema.schema["properties"]["needs"]["items"]
+        self.assertEqual(set(item["properties"]), {"code", "score", "rank"})
+        self.assertEqual(set(item["required"]), {"code", "score", "rank"})
+        self.assertFalse(any("rationale" in m.content for m in messages))
+        self.assertEqual({n.rationale for n in needs}, {""})
 
     def test_analyze_needs_fills_top4_reflection_messages_only(self) -> None:
         provider = _FakeProvider(payload=_valid_need_payload())
@@ -108,21 +133,23 @@ class NeedAnalyzerTests(unittest.TestCase):
         payload = _valid_need_payload()
         codes = [code.value for code in need_analyzer.NeedCode]
         missing = codes[-1]
-        payload["needs"][-1] = {"code": codes[0], "score": 5, "rank": 8, "rationale": "dup"}
+        payload["needs"][-1] = {"code": codes[0], "score": 5, "rank": 8}
         payload["needs"][-2]["score"] = 10
         provider = _FakeProvider(payload=payload)
 
-        with patch.object(need_analyzer, "get_llm_provider", return_value=provider):
+        with patch.object(need_analyzer, "get_llm_provider", return_value=provider), \
+             self.assertLogs(need_analyzer.logger, level="WARNING") as logs:
             needs = need_analyzer._call_llm("conversation")
 
+        self.assertIn(missing, logs.output[0])
         self.assertEqual([n.rank for n in needs], list(range(1, 9)))
         self.assertEqual(sorted(need_analyzer.NeedCode(n.code).value for n in needs), sorted(codes))
         self.assertEqual(need_analyzer.NeedCode(needs[0].code).value, codes[0])
         self.assertEqual(needs[0].score, 100)
-        # LLM이 준 꼴찌(점수 10)보다 기본 점수(50)가 높아도 빠진 욕구는 맨 뒤다.
+        # 빠진 욕구는 맨 뒤이고, 점수도 LLM이 준 꼴찌(10)보다 높지 않다.
         self.assertEqual(needs[-2].score, 10)
         self.assertEqual(need_analyzer.NeedCode(needs[-1].code).value, missing)
-        self.assertEqual(needs[-1].score, need_analyzer.DEFAULT_NEED_SCORE)
+        self.assertEqual(needs[-1].score, 10)
 
 class PersonalizationHintTests(unittest.TestCase):
     def test_build_hint_returns_empty_when_no_selections(self) -> None:

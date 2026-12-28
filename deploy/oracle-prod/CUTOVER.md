@@ -91,7 +91,7 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
   대기 예약(`SELECT count(*) FROM "user" WHERE deletion_requested_at IS NOT NULL`)을 세고(덤프 뒤에 Render에 들어온 예약까지 빠지지 않게 실제로 돌 데이터에서 센다),
   0이 아니면 Oracle `prod.env`에서 `DISCORD_DELETION_WEBHOOK_URL`을 뺀다(2번 6단계에서 다시 넣는다). 12-19 리허설은 0건이라 빼지 않았다
 - [x] 웹 프리뷰를 테스트 서버로 되돌리기(`fastlane web_preview`, 2026-12-19 `0d48ec8`). 2번 8단계 스모크 테스트에는 Oracle 운영을 부르는 웹 빌드를 따로 만든다
-- [ ] `prod.env`의 `CORS_ALLOW_ORIGINS`에서 `https://web-test.deepme.site`를 뺄지(스모크 테스트 뒤)
+- [x] `prod.env`의 `CORS_ALLOW_ORIGINS`에 정식 웹 `https://deepme.site`만 남기기(2026-12-28, #200)
 - [ ] 복호화 키 사본이 관리자 PC 밖에도 있는지(README "백업")
 - [x] DNS: `api.deepme.site`는 이미 운영 VM(`161.33.216.187`)을 가리키고 TTL은 600초다(2026-12-21 `dig`). 전환은 DNS를 바꾸지 않고, DNS로 되돌릴 다른 서버도 없어 낮추지 않는다
 
@@ -141,7 +141,7 @@ Render 운영 env(2026-12-15 백업)와 Oracle 운영 `prod.env`의 키 비교, 
    Render DB가 읽기 전용이라 Render 스케줄러는 삭제하지 못하므로, 탈퇴 처리와 알림은 Oracle에서만 일어난다
 7. [ ] `sudo systemctl start deepme-prod` → `https://api.deepme.site/health/db` 200
 8. [ ] **스모크 테스트**: 스토어 앱·정식 웹은 아직 Render를 부르므로 Oracle 운영을 부르는 클라이언트로 한다(웹 프리뷰를 `API_BASE_URL=api.deepme.site`로 빌드한 것. 앱은 운영 서버로 내부 테스트 빌드를 만드는 레인이 없다 — `firebase_test`는 테스트 서버 고정).
-   빌드는 12-23에 해 두고 이 단계에서 프리뷰 사이트(`hosting:test`)에 올린다. 운영 `prod.env`의 CORS에 `https://web-test.deepme.site`가 있다(2026-12-21 확인).
+   빌드는 12-23에 해 두고 이 단계에서 프리뷰 사이트(`hosting:test`)에 올린다. 운영 `prod.env`의 CORS에 `https://web-test.deepme.site`가 있다(2026-12-21 확인, 2026-12-28 #200에서 뺌).
    이 빌드는 운영 주소라 GA4 수집이 켜지고 Sentry가 production으로 분류된다(스모크 테스트 몇 건이 운영 지표에 들어감). 끝나면 `fastlane web_preview`로 프리뷰를 테스트 서버로 되돌린다.
    로그인 → 감정대화 → 종료 → 분석카드 → 욕구 선택 → 만족도, 기록 목록. 서버 로그로 같은 흐름 확인.
    정식 웹 출처 CORS: `curl -i -X OPTIONS -H 'Origin: https://deepme.site' -H 'Access-Control-Request-Method: POST' https://api.deepme.site/auth/google/access` → `access-control-allow-origin: https://deepme.site`.
