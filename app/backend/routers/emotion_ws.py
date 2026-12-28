@@ -36,7 +36,6 @@ from app.backend.services.judge_service import (
     remaining_items,
     run_judge,
 )
-from app.backend.services.convo_flow import STAGE_SAFETY
 from app.backend.core.runtime_env import is_test_runtime
 from app.backend.services.convo_flow import endings_in
 from app.backend.services.turn_timing import NOT_REACHED, TurnTiming, format_turn_timing, ms_since
@@ -74,6 +73,7 @@ from app.backend.services.ws_session_service import (
     commit_full_turn as session_commit_full_turn,
     commit_opening_message as session_commit_opening_message,
     load_flow_state as session_load_flow_state,
+    mark_session_risk as session_mark_risk,
     save_flow_state as session_save_flow_state,
     create_emotion_session as session_create_emotion_session,
     find_resumable_session as session_find_resumable_session,
@@ -392,6 +392,11 @@ class _EmotionWSHandler:
         elapsed_ms = int((time.perf_counter() - started) * 1000)
         if result is not None and result.risk:
             logger.warning("WS judge risk flagged | session_id=%s", self.session_id)
+            # 노아 답이 실패해 턴이 버려져도 위험 기록은 남아야 하므로 흐름 상태와 따로 바로 저장한다.
+            try:
+                await session_with_db(session_mark_risk, self.session_id)
+            except Exception:
+                logger.exception("WS risk mark failed | session_id=%s", self.session_id)
 
         user_count = count_user_messages(judge_convo)
         user_text = judge_convo[-1][1] if judge_convo and judge_convo[-1][0] == "user" else ""
@@ -573,7 +578,7 @@ class _EmotionWSHandler:
                 rewrite_rules(
                     draft,
                     [text for role, text in judge_convo if role == "user"],
-                    safety=decision.stage == STAGE_SAFETY,
+                    safety=decision.gives_hotline,
                     avoid_endings=decision.avoid_endings,
                 )
                 if CFG.JUDGE_ENABLED
@@ -677,6 +682,9 @@ class _EmotionWSHandler:
                 user_order,
                 CFG.MIN_CLOSE_ORDER,
             )
+            end_by_token = False
+        if end_by_token and decision.ignores_close_token:
+            logger.warning("WS [[CONFIRM_CLOSE]] suppressed after risk | session_id=%s", self.session_id)
             end_by_token = False
         # 끝인사 턴은 노아가 토큰을 빠뜨려도 답을 보낸 뒤 서버가 종료한다.
         if force_close:

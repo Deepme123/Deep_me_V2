@@ -202,7 +202,7 @@ def test_risk_keeps_state_and_gives_only_the_safety_memo():
     risk = JudgeResult(risk=True, ask_item="감정", ask="q", covered=("감정",))
     d = build_flow_memo(st, risk, 6)
     assert d.stage == "안전" and "109" in d.memo and "물어볼 것" not in d.memo
-    assert d.state == normalize_flow_state(st | {"covered": ["감정"]})
+    assert d.state == normalize_flow_state(st | {"covered": ["감정"], "risk_at": 6})
 
 
 def test_judge_failure_still_runs_server_rules():

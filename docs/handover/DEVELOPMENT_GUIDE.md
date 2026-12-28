@@ -148,7 +148,7 @@ tests/
 │   ├── test_cards_from_session.py           # 세션 대화 → 카드 생성·저장(card_store)
 │   ├── test_empty_cards_filtered.py         # 빈 카드 필터링
 │   ├── test_llm_card.py                     # LLM 카드 생성
-│   ├── test_risk.py                          # 위험 키워드/레벨 판정
+│   ├── test_risk.py                          # 위험 표시(직접 표현·판단기 결과)
 │   ├── test_satisfaction.py                 # 만족도 upsert/조회
 │   └── test_schema_migrations.py            # 스키마 마이그레이션
 ├── desire/
