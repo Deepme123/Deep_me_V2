@@ -100,7 +100,7 @@ insight            VARCHAR
 
 -- 위험 평가
 risk_flag          BOOLEAN  DEFAULT false
-risk_level         VARCHAR  NULL   -- "LOW" | "MEDIUM" | "HIGH"
+risk_level         VARCHAR  NULL   -- "MEDIUM" | "HIGH" ("LOW"는 #203 이전 카드에만 있음. 흔한 감정 표현에 붙던 값)
 
 exportable         BOOLEAN  DEFAULT true
 ```

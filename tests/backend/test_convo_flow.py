@@ -370,6 +370,112 @@ def test_risk_during_steps_keeps_the_steps():
     assert r.state["flow"] == "단계"
 
 
+RISK = JudgeResult(risk=True)
+
+
+def test_turn_after_risk_follows_the_user_without_repeating_the_hotline():
+    r = Run()
+    _into_steps(r)
+    r.say("사라지고 싶어", RISK)
+    d = r.say("직장 얘기를 더 하고 싶어", JudgeResult(thread="x", offer=True))
+    assert d.stage == "안전 이후" and cf.AFTER_SAFETY in d.memo and "109" not in d.memo
+    assert "이모지 없음" in d.memo
+    assert r.say(LONG, JudgeResult(thread="직장 일")).stage == "대화"  # 그다음부터는 평소 흐름
+    assert r.say("또 사라지고 싶어", RISK).stage == cf.STAGE_SAFETY  # 새 위험 신호는 다시 안내
+
+
+def test_user_can_end_after_risk_and_gets_the_hotline_once_more():
+    r = Run()
+    assert r.say("사라지고 싶어", RISK).stage == cf.STAGE_SAFETY
+    ask = r.say("오늘은 여기까지 할게", JudgeResult(wrap=True))
+    assert ask.stage == "마무리:마무리" and cf.WRAP_CLOSE_SAFE in ask.memo and not ask.force_close
+    bye = r.say("응", JudgeResult(end_ok="예"))
+    assert bye.force_close and "109" in bye.memo and "이모지 없음" in bye.memo
+
+
+def test_agreeing_to_end_after_risk_closes_even_when_the_judge_also_says_wrap():
+    r = Run()
+    r.say("사라지고 싶어", RISK)
+    r.say("오늘은 여기까지 할게", JudgeResult(wrap=True))
+    bye = r.say("응 그만하자", JudgeResult(wrap=True, end_ok="예"))
+    assert bye.force_close and bye.gives_hotline and not bye.ignores_close_token
+
+
+def test_user_can_end_after_risk_even_during_steps():
+    r = Run()
+    _into_steps(r)
+    r.say(LONG, JudgeResult(accept="예"))
+    r.say("사라지고 싶어", RISK)
+    r.say("괜찮아", JudgeResult())
+    assert r.say("그만할래", JudgeResult(wrap=True)).stage == "마무리:마무리"
+
+
+def test_answer_to_the_safety_message_never_closes_an_open_wrap(cap4):
+    r = Run()
+    r.fill(3)
+    assert r.say("응", JudgeResult()).stage == "마무리:마무리"
+    assert r.say("사라지고 싶어", RISK).stage == cf.STAGE_SAFETY
+    for judge, stage in ((JudgeResult(), "안전 이후"), (JudgeResult(end_ok="예"), "안전 이후"), (None, "안전")):
+        d = decide_flow(r.state, judge, r.uc + 1, user_text="응")
+        assert d.stage == stage and d.ignores_close_token and not d.close_ordered and not d.force_close
+
+
+def test_repeated_judge_failure_after_risk_does_not_loop_the_safety_message():
+    r = Run()
+    r.say("사라지고 싶어", RISK)
+    assert r.say("응", None).stage == cf.STAGE_SAFETY
+    assert r.say("직장 얘기 할래", None).stage != cf.STAGE_SAFETY
+
+
+def test_risk_words_are_caught_when_the_judge_fails(cap4):
+    r = Run()
+    r.fill(3)
+    r.say("응", JudgeResult())  # 마무리 질문
+    d = r.say("죽고 싶어", None)
+    assert d.stage == cf.STAGE_SAFETY and r.state["wrap"] is None
+    late = decide_flow({}, None, cf.FLOW_MAX_TURNS + FORCE_END_EXTRA_TURNS, user_text="죽고 싶어")
+    assert late.stage == cf.STAGE_SAFETY and not late.force_close
+
+
+def test_after_risk_noah_always_asks_before_ending():
+    r = Run(state={**default_flow_state(), "end_refusals": 1}, uc=8)
+    r.say("사라지고 싶어", RISK)
+    d = r.say("응 고마워", JudgeResult(wrap=True))
+    assert d.stage == "마무리:마무리" and not d.force_close
+    assert r.say("더 얘기할래", JudgeResult(end_ok="아니오")).stage != "마무리:끝인사"
+    # 거절하면 3턴 동안은 다시 묻지 않는다.
+    assert not r.say(LONG, JudgeResult(wrap=True)).stage.startswith("마무리")
+
+
+def test_length_cap_waits_after_risk_and_then_only_asks():
+    r = Run(uc=20)
+    r.say("사라지고 싶어", RISK)
+    stages = [r.say(LONG, JudgeResult()).stage for _ in range(cf.RISK_CAP_GRACE_TURNS)]
+    assert not any(s.startswith("마무리") for s in stages)
+    d = r.say(LONG, JudgeResult())
+    assert d.stage == "마무리:마무리" and not d.force_close
+
+
+def test_user_can_end_in_the_middle_of_a_deep_wrap_after_risk():
+    state = {**default_flow_state(), "flow": "단계", "deep_at": 5, "risk_at": 6, "wrap": list(cf.WRAP_ORDER), "wrap_idx": 1}
+    assert decide_flow(state, JudgeResult(wrap=True), 12, user_text="그만할래").stage == "마무리:마무리"
+
+
+def test_dropped_risk_turn_still_gets_the_hotline_at_the_goodbye():
+    state = {**default_flow_state(), "wrap": list(cf.WRAP_LIGHT), "wrap_idx": 1, "risk": True}
+    d = decide_flow(state, JudgeResult(end_ok="예"), 6, user_text="응")
+    assert d.force_close and d.gives_hotline
+    assert decide_flow({"risk": True}, JudgeResult(), 1, user_text="안녕").stage == "첫 말"
+
+
+def test_legacy_close_includes_the_hotline_after_risk():
+    r = Run()
+    r.say("사라지고 싶어", RISK)
+    r.say(LONG, JudgeResult())
+    legacy = decide_flow(r.state, JudgeResult(end_ok="예"), r.uc + 1, user_text="응")
+    assert legacy.close_ordered and legacy.gives_hotline and "109" in legacy.memo and "대화 종료" in legacy.memo
+
+
 def test_judge_failure_runs_server_rules_but_holds_before_the_goodbye(cap4):
     assert Run().say("안녕", None).stage == "첫 말"
 

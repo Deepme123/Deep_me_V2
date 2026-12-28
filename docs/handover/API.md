@@ -245,7 +245,7 @@ WebSocket 연결 주소: `ws://localhost:8000/ws/emotion`
     "core_emotions": [ { "emotion": "불안", "quote": "...", "reasoning": "..." } ],
     "situation_steps": [ "..." ],
     "risk_flag": false,
-    "risk_level": "LOW"
+    "risk_level": null
   }
 }
 ```

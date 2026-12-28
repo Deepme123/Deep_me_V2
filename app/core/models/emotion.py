@@ -19,6 +19,7 @@ class EmotionSession(SQLModel, table=True):
     trigger_summary: Optional[str] = None
     insight_summary: Optional[str] = None
     # 데모 1.2 대화 흐름 상태(judge_service.default_flow_state 형태). 매 턴 저장/복원.
+    # risk(판단기가 위험으로 본 세션)만은 흐름과 따로 남긴다: session_has_risk.
     flow_state: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON, nullable=True))
 
     # passive_deletes=True가 없으면 세션 삭제 시 SQLAlchemy가 DB의
@@ -61,4 +62,5 @@ class EmotionStep(SQLModel, table=True):
     session: Optional[EmotionSession] = Relationship(back_populates="steps")
 
 
-
+def session_has_risk(session: EmotionSession | None) -> bool:
+    return ((session.flow_state if session else None) or {}).get("risk") is True

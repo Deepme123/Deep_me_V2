@@ -17,15 +17,23 @@ from app.analyze import schemas as sc
 from app.analyze.services import risk as risk_service
 from app.analyze.services.card_content import has_meaningful_content
 from app.analyze.services.llm_card import analyze_dialogue_to_card
-from app.core.models.emotion import EmotionStep
+from app.core.models.emotion import EmotionStep, session_has_risk
 
 
 def card_has_meaningful_content(card: m.AnalysisCard) -> bool:
     return has_meaningful_content(card.model_dump())
 
 
-def store_card(db: Session, session_id: UUID, payload: sc.CardCreate) -> sc.CardOut:
-    risk_flag, risk_level = risk_service.risk_from_payload(payload.model_dump())
+def store_card(
+    db: Session, session_id: UUID, payload: sc.CardCreate, turns: list[sc.ConversationTurn]
+) -> sc.CardOut:
+    # 세션 조회를 카드 add보다 먼저 한다. add 뒤에 조회하면 autoflush가 카드 INSERT를 try 밖에서 실행해,
+    # 같은 세션의 두 번째 카드가 409가 아니라 SQL·파라미터(카드 본문)가 담긴 IntegrityError로 올라갔다(#176).
+    session = db.get(m.EmotionSession, session_id)
+    risk_flag, risk_level = risk_service.assess(
+        (t.text for t in turns if t.role == "user"),
+        judge_flagged=session_has_risk(session),
+    )
 
     card = m.AnalysisCard(
         session_id=session_id,
@@ -43,9 +51,6 @@ def store_card(db: Session, session_id: UUID, payload: sc.CardCreate) -> sc.Card
         risk_flag=risk_flag,
         risk_level=risk_level,
     )
-    # 세션 조회를 카드 add보다 먼저 한다. add 뒤에 조회하면 autoflush가 카드 INSERT를 try 밖에서 실행해,
-    # 같은 세션의 두 번째 카드가 409가 아니라 SQL·파라미터(카드 본문)가 담긴 IntegrityError로 올라갔다(#176).
-    session = db.get(m.EmotionSession, session_id)
     db.add(card)
     if session:
         if payload.core_emotions:
@@ -77,7 +82,7 @@ def analyze_and_store_card(
     payload = analyze_dialogue_to_card(turns=turns, title_hint=title_hint)
     if not has_meaningful_content(payload.model_dump()):
         raise HTTPException(status_code=502, detail="card generation failed")
-    return store_card(db=db, session_id=session_id, payload=payload)
+    return store_card(db=db, session_id=session_id, payload=payload, turns=turns)
 
 
 def transcript_rows_to_conversation_turns(

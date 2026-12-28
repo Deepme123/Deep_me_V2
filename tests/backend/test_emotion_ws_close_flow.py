@@ -241,6 +241,12 @@ def ws_harness(monkeypatch):
         store.flow_state = dict(state)
 
     monkeypatch.setattr(emotion_ws, "session_save_flow_state", fake_save_flow_state)
+    store.risk_marks = 0
+
+    def fake_mark_risk(_db, _sid):
+        store.risk_marks += 1
+
+    monkeypatch.setattr(emotion_ws, "session_mark_risk", fake_mark_risk)
     monkeypatch.setattr(emotion_ws.CFG, "GREETING_DELAY_MIN_SEC", 0.0)
     monkeypatch.setattr(emotion_ws.CFG, "GREETING_DELAY_MAX_SEC", 0.0)
 
@@ -719,6 +725,28 @@ def test_dropped_turn_does_not_advance_saved_flow_state(ws_harness, monkeypatch)
         )
 
     assert store.flow_state["covered"] == ["상황"]
+    assert store.risk_marks == 0
+
+
+def test_risk_is_marked_even_when_the_turn_is_dropped(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [3]
+    _enable_judge(monkeypatch, JudgeResult(risk=True))
+
+    def broken_stream(**_kwargs):
+        raise RuntimeError("llm down")
+        yield
+
+    monkeypatch.setattr(emotion_ws, "stream_noa_response", broken_stream)
+
+    with _open_ws(client) as ws:
+        ws.send_json({"type": "message", "text": "잠들고 안 깼으면"})
+        while _receive_non_step_event(ws)["type"] != "error":
+            pass
+
+    assert store.risk_marks == 1
 
 
 def test_every_turn_logs_judge_result_memo_and_timing(ws_harness, monkeypatch, caplog):
@@ -887,6 +915,42 @@ def test_safety_turn_skips_the_choice_rewrite(ws_harness, monkeypatch):
 
     assert "109" in seen["conversation"][-1][1]  # 안전 메모가 노아에게 갔다
     assert calls == [] and events[3]["message"] == "걱정돼. 아니면 지금 109에 전화해 볼래?"
+
+
+@pytest.mark.parametrize(
+    ("risk_at", "judge"),
+    [(-9, {"risk": True}), (0, {}), (0, {"wrap": True})],  # 안전 턴, 바로 다음 턴, 그 턴의 마무리 질문
+)
+def test_close_token_after_risk_never_closes_the_session(ws_harness, monkeypatch, risk_at, judge):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [1]
+    store.flow_state = {"flow": "자유", "risk_at": risk_at}
+    monkeypatch.setattr(emotion_ws.CFG, "MIN_CLOSE_ORDER", 0)  # 이른 턴 억제에 기대지 않는지 본다
+    _enable_judge(monkeypatch, JudgeResult(**judge))
+    _capture_stream(monkeypatch, "걱정돼. 109에 전화해 줘. [[CONFIRM_CLOSE]]")
+
+    with _open_ws(client) as ws:
+        _send_message_and_collect(ws, "사라지고 싶어", _TURN)
+        ws.send_json({"type": "ping"})
+        assert _receive_non_step_event(ws)["type"] == "pong"
+
+
+def test_goodbye_with_the_hotline_is_not_rewritten(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [9]
+    store.flow_state = {"flow": "자유", "wrap": ["마무리", "끝인사"], "wrap_idx": 1, "risk_at": 2}
+    _enable_judge(monkeypatch, JudgeResult(end_ok="예"))
+    _capture_stream(monkeypatch, "불안하면 109에 전화해 줘. 또 얘기하자.")
+    calls = _stub_rewrite(monkeypatch, "쓰이면 안 됨")
+
+    with _open_ws(client) as ws:
+        events = _send_message_and_collect(ws, "응", _TURN)
+
+    assert calls == [] and "109" in events[3]["message"]
 
 
 def test_rewrite_keeps_the_agreed_close_and_strips_the_token(ws_harness, monkeypatch):

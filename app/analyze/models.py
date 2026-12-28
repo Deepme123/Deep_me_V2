@@ -58,7 +58,7 @@ class AnalysisCard(SQLModel, table=True):
     risk_flag: bool = Field(default=False)
     risk_level: Optional[str] = Field(
         default=None,
-        description="LOW|MEDIUM|HIGH",
+        description="MEDIUM|HIGH (LOW는 #203 이전 카드에만 있음)",
     )
     tags: Optional[List[str]] = Field(
         default=None,
