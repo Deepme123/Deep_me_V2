@@ -63,6 +63,18 @@ def test_memo_emoji_only_part():
     assert build_progress_memo(JudgeResult(), add_emoji=True) == "[진행 메모: 이모지 하나]"
 
 
+def test_parse_safety_fields_keeps_known_items_only():
+    r = parse_judge_output('{"safety_done":["계획","아무거나",1],"safety_ok":true}')
+    assert r.safety_done == ("계획",) and r.safety_ok is True
+    r = parse_judge_output('{"safety_done":"계획","safety_ok":"예"}')
+    assert r.safety_done == () and r.safety_ok is False
+
+
+def test_parse_urgent_counts_as_risk():
+    r = parse_judge_output('{"risk":false,"urgent":true,"seeks_ok":true,"secured":true}')
+    assert r.risk and r.urgent and r.seeks_ok and r.secured
+
+
 def test_attach_memo_appends_to_last_user_without_mutating_input():
     conv = [("user", "a"), ("assistant", "b"), ("user", "c")]
     out = attach_memo(conv, "[진행 메모: x]")

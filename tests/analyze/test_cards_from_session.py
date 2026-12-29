@@ -117,9 +117,9 @@ def test_risk_comes_from_judge_and_user_words_not_card_text(db, monkeypatch, sai
 
 def test_risk_mark_survives_later_flow_state_saves(db, monkeypatch):
     session_id = _session_with_steps(db, DIALOGUE)
-    save_flow_state(db, session_id, {"flow": "자유"})
+    save_flow_state(db, session_id, {"flow": "자유", "care_over": 1})
     mark_session_risk(db, session_id)
-    assert db.get(EmotionSession, session_id).flow_state == {"flow": "자유", "risk": True}
+    assert db.get(EmotionSession, session_id).flow_state == {"flow": "자유", "risk": True, "care_over": 0}
     save_flow_state(db, session_id, default_flow_state())  # 상태를 못 읽어 기본값으로 저장하는 턴
     monkeypatch.setattr(card_store, "analyze_dialogue_to_card", lambda **_kwargs: sc.CardCreate(summary="요약"))
 
