@@ -273,6 +273,29 @@ def test_emit_posts_payload_with_runtime_env(monkeypatch):
     assert sent[0]["embeds"][0]["title"].startswith("🔴 [테스트 서버] ")
 
 
+def test_warning_is_sent_only_with_notice(monkeypatch):
+    _use_sync_thread(monkeypatch)
+    monkeypatch.setenv("DEPLOY_ENV", "prod")
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", root.level)
+    monkeypatch.setattr(logging.getLogger("uvicorn.error"), "handlers", [])
+    monkeypatch.setattr(logging_config, "DISCORD_ERROR_WEBHOOK_URL", "http://example.invalid/webhook")
+    sent = []
+    monkeypatch.setattr(logging_config.DiscordErrorHandler, "_post", lambda self, payload: sent.append(payload))
+    logging_config.setup_logging()
+    log = logging.getLogger("app.test")
+
+    log.warning("ordinary")
+    for title in ("첫 알림", "둘째 알림"):
+        notice = logging_config.AlertNotice("🟠", title, "원인: 크레딧 소진")
+        log.warning("notice", extra={logging_config.NOTICE_ATTR: notice})
+
+    embeds = [p["embeds"][0] for p in sent]
+    assert [e["title"] for e in embeds] == ["🟠 [운영 서버] 첫 알림", "🟠 [운영 서버] 둘째 알림"]
+    assert embeds[0]["description"] == "원인: 크레딧 소진"
+
+
 def test_setup_logging_attaches_handler_to_uvicorn_error(monkeypatch):
     # uvicorn 기본 설정은 상위 "uvicorn"이 propagate=False라, 루트 핸들러만으로는 요청 처리 중 예외가 안 잡힌다.
     # dictConfig는 다른 로거·핸들러까지 바꾸므로 쓰지 않고, 그 조건(propagate=False)만 재현한다.

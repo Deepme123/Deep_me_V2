@@ -159,7 +159,7 @@ def _make_anthropic_provider(settings, *, create_results, stream_pieces):
 
 
 def _patch_factory(monkeypatch, *, openai_builder, anthropic_builder):
-    monkeypatch.setattr(factory, "OpenAIProvider", lambda *, settings: openai_builder(settings))
+    monkeypatch.setattr(factory, "OpenAIProvider", lambda *, settings, fail_fast: openai_builder(settings))
     monkeypatch.setattr(
         factory,
         "AnthropicProvider",

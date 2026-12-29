@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +13,8 @@ ROOT_DIR = APP_DIR.parent
 
 load_dotenv(ROOT_DIR / ".env")
 load_dotenv(APP_DIR / ".env")
+
+logger = logging.getLogger(__name__)
 
 
 # 모든 LLM 호출의 기본 모델. 서버는 LLM_MODEL로 정하고, 이 값은 그게 없을 때(로컬·테스트)만 쓴다.
@@ -100,6 +103,39 @@ def get_llm_settings(
         openai_api_key=_read_first(("OPENAI_API_KEY",), ""),
         anthropic_api_key=_read_first(("ANTHROPIC_API_KEY",), ""),
     )
+
+
+_PROVIDER_KEYS = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+
+
+@dataclass(frozen=True)
+class FallbackTarget:
+    provider: str
+    model: str
+
+
+def get_fallback_target(*, model_names: Sequence[str] = ()) -> FallbackTarget | None:
+    """기본 회사가 막혔을 때 넘길 곳. LLM_FALLBACK_PROVIDER가 없으면 폴백을 쓰지 않는다.
+
+    model_names는 LLM_FALLBACK_MODEL보다 먼저 볼 환경변수다.
+    설정이 잘못되면 폴백만 끄고 오류를 남긴다. 예비 설정의 오타로 정상 경로까지 멈추지 않게 한다.
+    """
+    name = _read_env("LLM_FALLBACK_PROVIDER")
+    if name is None:
+        return None
+    provider = name.lower()
+    model = _read_first((*model_names, "LLM_FALLBACK_MODEL"), "")
+    if provider not in _PROVIDER_KEYS:
+        logger.error("LLM fallback disabled: unsupported LLM_FALLBACK_PROVIDER")
+    elif provider == _normalize_provider(_read_first(("LLM_PROVIDER",), "openai")):
+        logger.error("LLM fallback disabled: LLM_FALLBACK_PROVIDER equals LLM_PROVIDER")
+    elif not model:
+        logger.error("LLM fallback disabled: LLM_FALLBACK_MODEL is missing")
+    elif _read_env(_PROVIDER_KEYS[provider]) is None:
+        logger.error("LLM fallback disabled: API key of the fallback provider is missing")
+    else:
+        return FallbackTarget(provider=provider, model=model)
+    return None
 
 
 def build_openai_client_kwargs(
