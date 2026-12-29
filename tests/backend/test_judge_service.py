@@ -71,8 +71,8 @@ def test_parse_safety_fields_keeps_known_items_only():
 
 
 def test_parse_urgent_counts_as_risk():
-    r = parse_judge_output('{"risk":false,"urgent":true,"seeks_ok":true,"secured":true}')
-    assert r.risk and r.urgent and r.seeks_ok and r.secured
+    r = parse_judge_output('{"risk":false,"urgent":true,"harmed":true,"seeks_ok":true,"secured":true}')
+    assert r.risk and r.urgent and r.harmed and r.seeks_ok and r.secured
 
 
 def test_attach_memo_appends_to_last_user_without_mutating_input():
