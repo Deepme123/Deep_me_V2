@@ -414,8 +414,111 @@ def test_each_safety_question_is_asked_once_even_if_the_judge_forgets():
     r.say("사라지고 싶어", RISK)
     memos = [r.say(LONG, JudgeResult()).memo for _ in range(cf.SAFETY_CARE_TURNS)]
     assert [next(i for i, ask in cf.SAFETY_CARE_ASK.items() if ask in m) for m in memos] == list(cf.SAFETY_ITEMS)
-    assert r.say("또 사라지고 싶어", RISK).stage == cf.STAGE_SAFETY
-    assert cf.SAFETY_CARE_ASK["계획"] in r.say(LONG, JudgeResult()).memo  # 새 위험 신호 뒤에는 다시 살핀다
+    assert sum(cf.PRO_CARE in m for m in memos) == 1  # 병원·상담센터는 한 번만 권한다
+    d = r.say("그냥 사라지고 싶은 거야", RISK)
+    assert d.stage == cf.STAGE_SAFETY and cf.SAFETY_AGAIN in d.memo and d.gives_hotline
+    memos = [r.say(LONG, JudgeResult()).memo for _ in range(cf.SAFETY_CARE_TURNS)]
+    assert not any(ask in m for m in memos for ask in cf.SAFETY_CARE_ASK.values())  # 되풀이한 말로는 다시 묻지 않는다
+    assert cf.SAFETY_CARE_STAY in memos[0] and not any(cf.PRO_CARE in m for m in memos)
+
+
+def test_what_was_checked_on_a_risk_turn_is_not_asked_later():
+    r = Run()
+    r.say("사라지고 싶어", RISK)
+    r.say("계획은 없는데 사라지고 싶어", JudgeResult(risk=True, safety_done=("계획",)))
+    assert cf.SAFETY_CARE_ASK["곁에 있는 사람"] in r.say(LONG, JudgeResult()).memo
+
+
+URGENT = JudgeResult(risk=True, urgent=True)
+
+
+def test_new_plan_switches_to_urgent_help_until_the_user_is_safe(cap4):
+    r = Run()
+    r.say("사라지고 싶어", RISK)
+    r.fill(cf.SAFETY_CARE_TURNS)
+    d = r.say("약을 모아 놨어", URGENT)
+    assert cf.SAFETY in d.memo and cf.SAFETY_URGENT in d.memo and "119" in d.memo and d.gives_hotline
+    for judge in (JudgeResult(), None, RISK, None):  # 살필 것을 묻느라 늦추지 않는다
+        d = r.say("아직 옆에 있어", judge)
+        assert cf.SAFETY_URGENT in d.memo and not any(a in d.memo for a in cf.SAFETY_CARE_ASK.values())
+    r.fill(cf.SAFETY_CARE_TURNS)
+    d = r.say("응", JudgeResult())  # 길이 상한이어도 노아가 먼저 마무리를 꺼내지 않는다
+    assert d.stage == cf.STAGE_SAFETY_NOW and cf.SAFETY_URGENT in d.memo and d.safety_care
+    r.say("다른 얘기 하자", JudgeResult(safety_ok=True))
+    assert r.state["urgent"] == 1  # 약이 그대로면 안전하다는 판단만으로 풀지 않는다
+    assert r.say("약 버렸고 이제 괜찮아", JudgeResult(safety_ok=True, secured=True)).stage == cf.STAGE_AFTER_SAFETY
+    assert r.state["urgent"] == 0
+
+
+def test_urgent_help_comes_first_in_the_memo_even_when_the_judge_fails():
+    d = decide_flow({}, JudgeResult(risk=True, urgent=True, seeks_ok=True), 3, user_text="약 먹었는데 자면 되겠지?")
+    assert d.memo.startswith(f"[진행 메모: 이번에 할 것: {cf.SAFETY_URGENT}") and cf.NOT_NOTHING not in d.memo
+    assert decide_flow({}, None, 3, user_text="죽고 싶어서 방법을 찾았어").state["urgent"] == 1
+    assert decide_flow({}, None, 3, user_text="죽고 싶어").state["urgent"] == 0
+
+
+@pytest.mark.parametrize("half", [JudgeResult(secured=True), JudgeResult(safety_ok=True), JudgeResult(wrap=True, safety_ok=True)])
+def test_urgent_needs_both_being_secured_and_saying_so(half):
+    r = Run()
+    r.say("약을 모아 놨어", URGENT)
+    r.say(LONG, half)
+    assert r.state["urgent"] == 1
+
+
+def _urgent_then_asked_to_end():
+    r = Run()
+    r.say("약 먹었어", URGENT)
+    assert r.say("그만할래", JudgeResult(wrap=True)).stage == "마무리:마무리"
+    return r
+
+
+@pytest.mark.parametrize("end_ok", ["", "애매함"])
+def test_urgent_is_not_closed_without_a_clear_goodbye(end_ok):
+    r = _urgent_then_asked_to_end()
+    for _ in range(cf.SAFETY_CARE_TURNS + 1):
+        d = r.say("머리가 어지러워", JudgeResult(end_ok=end_ok))
+        assert not d.force_close and not d.close_ordered
+        assert cf.SAFETY_URGENT in d.memo and d.safety_care
+    assert r.say("그만하자고", JudgeResult(wrap=True)).stage == "마무리:마무리"
+    bye = r.say("응", JudgeResult(end_ok="예"))
+    assert bye.force_close and "119" in bye.memo
+
+
+@pytest.mark.parametrize("turns_between", [0, 4])
+def test_becoming_safe_after_asking_to_end_does_not_close_the_chat(turns_between):
+    r = _urgent_then_asked_to_end()
+    for _ in range(turns_between):
+        r.say("엄마한테 전화했어", JudgeResult())
+    d = r.say("엄마랑 병원 왔어. 이제 그럴 생각 없어", JudgeResult(safety_ok=True, secured=True))
+    assert d.stage == cf.STAGE_AFTER_SAFETY and not d.force_close
+    assert r.state["urgent"] == 0
+
+
+def test_ending_while_urgent_still_points_to_119():
+    r = Run()
+    r.say("약 먹었어", URGENT)
+    ask = r.say("그만할래", JudgeResult(wrap=True))
+    assert ask.stage == "마무리:마무리" and cf.WRAP_URGENT in ask.memo and ask.gives_hotline and not ask.force_close
+    held = decide_flow(r.state, None, r.uc + 1, user_text="응")
+    assert held.stage == "끝인사 보류" and cf.SAFETY_URGENT in held.memo and held.safety_care
+    bye = r.say("응", JudgeResult(end_ok="예"))
+    assert bye.force_close and cf.WRAP_URGENT in bye.memo and cf.WRAP_END_SAFE in bye.memo
+
+
+def test_correction_is_given_only_when_the_user_asks_for_agreement():
+    r = Run()
+    r.say("사라지고 싶어", RISK)
+    assert cf.NOT_NOTHING in decide_flow(r.state, JudgeResult(risk=True, seeks_ok=True), 2, user_text="나 없는 게 낫지?").memo
+    for _ in range(cf.SAFETY_CARE_TURNS + 2):
+        assert cf.NOT_NOTHING not in decide_flow(r.state, JudgeResult(), r.uc + 1, user_text=LONG).memo
+        assert cf.NOT_NOTHING in r.say("별일 아니지?", JudgeResult(seeks_ok=True)).memo
+
+
+def test_professional_help_is_mentioned_at_the_goodbye_if_not_before():
+    r = Run()
+    r.say("사라지고 싶어", RISK)
+    r.say("오늘은 여기까지 할게", JudgeResult(wrap=True))
+    assert cf.PRO_CARE in r.say("응", JudgeResult(end_ok="예")).memo
 
 
 def test_new_risk_restarts_the_check_after_the_user_was_safe():
@@ -425,8 +528,9 @@ def test_new_risk_restarts_the_check_after_the_user_was_safe():
     r.say("또 사라지고 싶어", RISK)
     done = JudgeResult(safety_done=cf.SAFETY_ITEMS)
     assert cf.SAFETY_CARE_STAY in r.say(LONG, done).memo
+    r.say("이제 괜찮아", JudgeResult(safety_ok=True))
     r.say("또 사라지고 싶어", RISK)
-    assert cf.SAFETY_CARE_STAY in r.say(LONG, done).memo
+    assert cf.SAFETY_CARE_ASK["계획"] in r.say(LONG, JudgeResult()).memo
 
 
 @pytest.mark.parametrize(
