@@ -28,6 +28,7 @@ class JudgeResult:
     safety_done: tuple[str, ...] = field(default_factory=tuple)  # SAFETY_ITEMS 중 이미 묻거나 들은 것
     urgent: bool = False  # 방금 말에 계획·준비·행동처럼 당장 위험한 신호가 새로 나옴(risk에 포함)
     seeks_ok: bool = False  # 별일 아니라거나 자기가 짐이라는 말에 맞장구쳐 주길 바람
+    harmed: bool = False  # 이번 일로 이미 약을 먹었거나 다쳤다고 이 대화에서 말함
     secured: bool = False  # urgent 뒤 실제로 안전해졌는지. 조건은 judge_prompt.txt
     safety_ok: bool = False  # 지금 안전하다거나 다른 얘기를 하고 싶다고 분명히 말함
 

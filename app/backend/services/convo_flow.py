@@ -14,8 +14,9 @@
   하거나 다른 얘기를 원하면(safety_ok) 바로 그친다. 그런 말이 없으면 살피기가 끝나도 원래 고민을 묻거나
   정리하지 않고 지금 상태만 얘기한다. 살필 것은 한 번씩만 묻고, 안전하다고 한 뒤 위험한 말이 또 나왔을 때만
   다시 묻는다. 계획·준비·행동(urgent)이 나오면 묻지 않고 지금 안전해지는 일만 돕고, 실제로 안전해진 것
-  (secured, 조건은 judge_prompt.txt)까지 확인돼야 푼다. 그동안에는 그만하자는 뜻이 분명할 때만 대화를 닫는다.
-  판단기 wrap이면 살피는 중에도 마무리로 간다(마무리를 막 거절했으면 잠시 제외).
+  (secured, 조건은 judge_prompt.txt)까지 확인돼야 푼다. 그동안에는 그만하자는 뜻이 분명할 때만 대화를 닫고,
+  이미 약을 먹었거나 다친 사람(harmed)과는 119나 병원에 연결될 때까지 마무리하지 않는다.
+  그 밖에는 판단기 wrap이면 살피는 중에도 마무리로 간다(마무리를 막 거절했으면 잠시 제외).
 """
 from __future__ import annotations
 
@@ -43,8 +44,11 @@ from app.backend.services.flow_phrases import (
     SAFETY_CARE_FOLLOW,
     SAFETY_CARE_NOW,
     SAFETY_CARE_STAY,
+    SAFETY_HARMED,
     SAFETY_URGENT,
+    SAFETY_URGENT_FOLLOW,
     THREAD_NO_GUESS,
+    URGENT_HOTLINE,
     WRAP_CLOSE_LIGHT,
     WRAP_CLOSE_SAFE,
     WRAP_CLOSE_URGENT,
@@ -121,6 +125,7 @@ _INT_DEFAULTS: dict[str, int] = {
     "care_over": 0,  # 1이면 그 뒤 사용자가 안전하다고 했거나 다른 얘기를 원했다(정리를 다시 제안해도 된다)
     "care_stays": 0,  # 살필 것을 다 물은 뒤 걱정을 다시 전한 횟수
     "urgent": 0,  # 1이면 계획·준비·행동이 나왔고 아직 안전한 상태(safety_ok와 secured 둘 다)를 확인하지 못했다
+    "harmed": 0,  # 1이면 그중 이미 약을 먹었거나 다쳤다고 했다
     "pro_told": 0,  # 1이면 병원·상담센터를 한 번 권했다
 }
 # 위험 턴이 버려져 번호를 모르고 세션의 risk 표시만 남은 경우.
@@ -261,6 +266,7 @@ class _Flow:
     care_over: int
     care_stays: int
     urgent: int
+    harmed: int
     pro_told: int
     dropped: list[str] = field(default_factory=list)
 
@@ -309,8 +315,16 @@ class _Flow:
     def settle(self, uc: int) -> None:
         """사용자가 안전하다고 했다. 멈춰 둔 턴은 정리 길이 제한에서 뺀다."""
         self.skip_paused_turns(uc)
-        self.care_over, self.urgent = 1, 0
+        self.care_over, self.urgent, self.harmed = 1, 0, 0
         self.safety_asked, self.care_stays = set(), 0
+
+    def urgent_goal(self, *, fresh: bool = False, hotline: bool = False) -> str:
+        """급한 위험에서 할 일. fresh: 급한 말이 방금 나왔다. hotline: 위험한 말이 또 나와 109도 알린다."""
+        if self.harmed:
+            return SAFETY_HARMED
+        if fresh:
+            return SAFETY_URGENT
+        return _join(SAFETY_URGENT_FOLLOW, URGENT_HOTLINE if hotline else "")
 
     def pro_care(self) -> str:
         """병원·상담센터를 권하는 조각. 대화당 한 번만 준다."""
@@ -339,6 +353,21 @@ class _Flow:
         self.wrap_idx = 0
 
 
+def had_risk(state: Any) -> bool:
+    """사용자가 위험한 말을 한 적이 있는 대화인지."""
+    return _Flow.from_state(normalize_flow_state(state)).had_risk
+
+
+def with_new_harm(state: Any, judge: Optional[JudgeResult]) -> Optional[JudgeResult]:
+    """이미 약을 먹었거나 다쳤다는 것을 처음 안 턴이면 방금 급한 말이 나온 것으로 본다.
+
+    그 말이 나온 턴에 판단기가 실패하면 다음 턴에야 알게 되는데, 그때 마지막 말은 "어지러워"처럼 위험해 보이지 않는다.
+    """
+    if judge is None or not judge.harmed or normalize_flow_state(state)["harmed"]:
+        return judge
+    return replace(judge, risk=True, urgent=True)
+
+
 def decide_flow(
     state: Any,
     judge: Optional[JudgeResult],
@@ -358,7 +387,7 @@ def decide_flow(
     """
     st0 = normalize_flow_state(state)
     failed = judge is None
-    J = judge or JudgeResult()
+    J = with_new_harm(st0, judge) or JudgeResult()
     S = _Flow.from_state(st0)
     text = (user_text or "").strip()
     uc = user_count
@@ -370,9 +399,14 @@ def decide_flow(
         risky, level = explicit_risk.assess([text])
         urgent = level == "HIGH"
     if failed and not risky and S.wrap and S.next_wrap_step() == "끝인사":
-        goal = f"아직 끝내지 않기. {SAFETY_URGENT}" if S.urgent else HOLD_CLOSE
+        goal = f"아직 끝내지 않기. {S.urgent_goal()}" if S.urgent else HOLD_CLOSE
         held = _finish(S, goal, "끝인사 보류", text, last_noah_text, J, uc, "판단기 실패로 마무리 보류")
         return replace(held, safety_care=bool(S.urgent))
+
+    if urgent:
+        S.urgent = 1
+    if J.harmed:
+        S.harmed = 1
 
     S.covered |= set(J.covered)
     if _WISH_RE.search(text):
@@ -387,22 +421,25 @@ def decide_flow(
             S.flow, S.wrap, S.wrap_idx = FLOW_FREE, None, 0
         S.skip_paused_turns(uc)
         goal = SAFETY_AGAIN if S.unsettled else SAFETY
-        if urgent or S.urgent:
-            S.urgent = 1
-            goal = _join(SAFETY_URGENT, SAFETY if urgent else SAFETY_AGAIN)
+        if S.urgent:
+            goal = S.urgent_goal(fresh=urgent, hotline=True)
         S.safety_asked |= set(J.safety_done)
         S.risk_at, S.care_over = uc, 0
         return _safety_decision(S, _not_nothing(S, J, goal))
 
     # 급한 위험은 안전하다는 말만으로 풀지 않는다.
     safe = J.safety_ok and (J.secured or not S.urgent)
+    if S.harmed and not J.secured:  # 119나 병원에 연결되기 전에는 그만하자고 해도 마무리하지 않는다.
+        if S.wrap:
+            S.flow, S.wrap, S.wrap_idx = FLOW_FREE, None, 0
+        return _safety_care(S, J, safe, failed, text, last_noah_text, uc)
     # 급한 위험에서는 그만하자는 뜻이 분명할 때만 닫는다. 다른 말을 하면 마무리를 거두고 계속 돕는다.
     if S.urgent and not failed and S.next_wrap_step() == "끝인사" and not J.wrap and J.end_ok not in ("예", "아니오"):
         S.flow, S.wrap, S.wrap_idx = FLOW_FREE, None, 0
     if S.had_risk:
         just_after = uc == S.risk_at + 1
         if failed and just_after:
-            return _safety_decision(S, _join(SAFETY_URGENT if S.urgent else "", SAFETY_AGAIN))  # 안전 안내에 뭐라고 답했는지 모르니 한 번 더 안내한다.
+            return _safety_decision(S, S.urgent_goal(hotline=True) if S.urgent else SAFETY_AGAIN)  # 안전 안내에 뭐라고 답했는지 모르니 한 번 더 안내한다.
         if J.wrap and uc >= S.wrap_block_until and S.next_wrap_step() not in ("마무리", "끝인사"):
             S.flow = FLOW_FREE
             S.start_wrap(uc, deep=False)
@@ -558,7 +595,7 @@ def _safety_care(S, J, safe, failed, text, last_noah_text, uc) -> FlowDecision:
             S.safety_asked.add(item)
             goal = SAFETY_CARE_ASK[item]
         elif S.urgent:
-            goal = SAFETY_URGENT
+            goal = S.urgent_goal()
         else:
             goal = SAFETY_CARE_FOLLOW if S.care_stays else SAFETY_CARE_STAY
             S.care_stays += 1
@@ -621,7 +658,7 @@ def _free_turn(S, J, text, uc, thread, deeper, insight, use_insight, use_deeper,
         S.deeper_at = uc
         S.q_streak += 1
     elif S.unsettled:
-        memo, step = f"이번에 할 것: {_not_nothing(S, J, SAFETY_URGENT if S.urgent else SAFETY_CARE_NOW)}", STAGE_SAFETY_NOW
+        memo, step = f"이번에 할 것: {_not_nothing(S, J, S.urgent_goal() if S.urgent else SAFETY_CARE_NOW)}", STAGE_SAFETY_NOW
         S.q_streak = 0
     else:
         memo = _thread_memo(thread) if thread else ""
