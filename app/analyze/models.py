@@ -42,7 +42,7 @@ class AnalysisCard(SQLModel, table=True):
         default=None,
         sa_column=Column(JSON),
     )
-    physical_reactions: Optional[List[str]] = Field(
+    physical_reactions: Optional[List[Any]] = Field(
         default=None,
         sa_column=Column(JSON),
     )
