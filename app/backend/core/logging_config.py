@@ -6,13 +6,14 @@ import threading
 import time
 import traceback
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 from uuid import UUID
 
 import httpx
 
 from app.backend.core.runtime_env import ENV_PROD, ENV_TEST, runtime_env_label
 from app.backend.core.safe_exception_detail import safe_exception_detail
+from app.core.alert_notice import NOTICE_ATTR, AlertNotice
 
 DISCORD_ERROR_WEBHOOK_URL = os.getenv("DISCORD_ERROR_WEBHOOK_URL", "")
 _ERROR_NOTIFY_THROTTLE_SEC = 30
@@ -285,6 +286,10 @@ def throttle_key(record: logging.LogRecord) -> str:
     return f"{record.name}:{record.levelname}:{record.msg}:{exc_name}"
 
 
+def _kst(created: float) -> str:
+    return datetime.fromtimestamp(created, tz=_KST).strftime("%Y-%m-%d %H:%M:%S KST")
+
+
 def build_error_payload(record: logging.LogRecord, env: str) -> dict[str, Any]:
     """ERROR 로그 하나를 Discord 웹훅 embed로 만든다. 예외 메시지·문자열 인자는 안전한 부분만 싣는다."""
     exc = record.exc_info[1] if record.exc_info and record.exc_info[1] is not None else None
@@ -318,7 +323,7 @@ def build_error_payload(record: logging.LogRecord, env: str) -> dict[str, Any]:
     fields = [
         {
             "name": "발생 시각",
-            "value": datetime.fromtimestamp(record.created, tz=_KST).strftime("%Y-%m-%d %H:%M:%S KST"),
+            "value": _kst(record.created),
             "inline": True,
         },
         {"name": "로거", "value": _truncate(record.name, _FIELD_LIMIT), "inline": True},
@@ -335,8 +340,17 @@ def build_error_payload(record: logging.LogRecord, env: str) -> dict[str, Any]:
     }]}
 
 
+def build_notice_payload(notice: AlertNotice, created: float, env: str) -> dict[str, Any]:
+    return {"embeds": [{
+        "title": _truncate(f"{notice.icon} [{env}] {notice.title}", _TITLE_LIMIT),
+        "description": notice.text,
+        "color": _ENV_COLORS.get(env, _OTHER_ENV_COLOR),
+        "fields": [{"name": "발생 시각", "value": _kst(created), "inline": True}],
+    }]}
+
+
 class DiscordErrorHandler(logging.Handler):
-    """ERROR 이상 로그를 Discord 웹훅으로 전송.
+    """ERROR 이상 로그와 AlertNotice가 붙은 로그를 Discord 웹훅으로 전송.
 
     동일 키(throttle_key)는 _ERROR_NOTIFY_THROTTLE_SEC 동안 한 번만 보내서
     장애 폭주 시 같은 에러로 채널이 도배되는 것을 막음. 전송은 백그라운드
@@ -345,13 +359,20 @@ class DiscordErrorHandler(logging.Handler):
     """
 
     def __init__(self, webhook_url: str, throttle_sec: int = _ERROR_NOTIFY_THROTTLE_SEC):
-        super().__init__(level=logging.ERROR)
+        super().__init__(level=logging.WARNING)
         self._webhook_url = webhook_url
         self._throttle_sec = throttle_sec
         self._last_sent: dict[str, float] = {}
         self._lock = threading.Lock()
 
     def emit(self, record: logging.LogRecord) -> None:
+        notice = getattr(record, NOTICE_ATTR, None)
+        if notice is not None:
+            # 보내는 쪽이 상태가 바뀔 때만 붙이므로 여기서 더 거르지 않는다.
+            self._send(lambda: build_notice_payload(notice, record.created, runtime_env_label()))
+            return
+        if record.levelno < logging.ERROR:
+            return
         try:
             key = throttle_key(record)
         except Exception:
@@ -363,8 +384,11 @@ class DiscordErrorHandler(logging.Handler):
                 return
             self._last_sent[key] = now
 
+        self._send(lambda: build_error_payload(record, runtime_env_label()))
+
+    def _send(self, build: Callable[[], dict[str, Any]]) -> None:
         try:
-            payload = build_error_payload(record, runtime_env_label())
+            payload = build()
         except Exception:
             return
 

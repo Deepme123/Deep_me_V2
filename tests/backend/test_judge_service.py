@@ -63,6 +63,18 @@ def test_memo_emoji_only_part():
     assert build_progress_memo(JudgeResult(), add_emoji=True) == "[진행 메모: 이모지 하나]"
 
 
+def test_parse_safety_fields_keeps_known_items_only():
+    r = parse_judge_output('{"safety_done":["계획","아무거나",1],"safety_ok":true}')
+    assert r.safety_done == ("계획",) and r.safety_ok is True
+    r = parse_judge_output('{"safety_done":"계획","safety_ok":"예"}')
+    assert r.safety_done == () and r.safety_ok is False
+
+
+def test_parse_urgent_counts_as_risk():
+    r = parse_judge_output('{"risk":false,"urgent":true,"harmed":true,"seeks_ok":true,"secured":true}')
+    assert r.risk and r.urgent and r.harmed and r.seeks_ok and r.secured
+
+
 def test_attach_memo_appends_to_last_user_without_mutating_input():
     conv = [("user", "a"), ("assistant", "b"), ("user", "c")]
     out = attach_memo(conv, "[진행 메모: x]")
@@ -80,7 +92,7 @@ def test_run_judge_returns_none_on_failure_or_empty_prompt(monkeypatch):
         def generate_text(self, **_):
             raise RuntimeError("down")
 
-    monkeypatch.setattr(js, "get_backend_provider", lambda: Boom())
+    monkeypatch.setattr(js, "get_judge_provider", lambda: Boom())
     assert js.run_judge("p", [("user", "a")]) is None
 
 
@@ -93,7 +105,7 @@ def test_run_judge_parses_provider_output(monkeypatch):
             seen["system"] = messages[0].content
             return '{"thread":"언제부터인지"}'
 
-    monkeypatch.setattr(js, "get_backend_provider", lambda: Ok())
+    monkeypatch.setattr(js, "get_judge_provider", lambda: Ok())
     monkeypatch.setenv("JUDGE_MODEL", "small-model")
     r = js.run_judge("judge-prompt", [("user", "a")])
     assert r.thread == "언제부터인지"
@@ -247,7 +259,7 @@ def test_run_judge_passes_judge_specific_reasoning_effort(monkeypatch):
             seen["input"] = messages[1].content
             return "{}"
 
-    monkeypatch.setattr(js, "get_backend_provider", lambda: Ok())
+    monkeypatch.setattr(js, "get_judge_provider", lambda: Ok())
     monkeypatch.setattr(js, "JUDGE_REASONING_EFFORT", "low")
     js.run_judge("p", [("user", "a")], covered={"상황"}, asked={"감정"}, remaining=["생각"])
     assert seen["effort"] == "low"

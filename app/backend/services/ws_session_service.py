@@ -246,10 +246,13 @@ def save_flow_state(db: Session, session_id: UUID, state: dict) -> None:
 
 
 def mark_session_risk(db: Session, session_id: UUID) -> None:
-    """판단기가 위험으로 본 세션임을 남긴다(분석 카드의 위험 표시용). 한 번 남기면 지우지 않는다."""
+    """판단기가 위험으로 본 세션임을 남긴다(분석 카드의 위험 표시용). 한 번 남기면 지우지 않는다.
+
+    care_over도 되돌려, 위험 턴이 저장되지 않고 버려져도 안전하다고 했던 옛 답이 남지 않게 한다.
+    """
     session = db.get(EmotionSession, session_id)
     if not session:
         return
-    session.flow_state = {**(session.flow_state or {}), "risk": True}
+    session.flow_state = {**(session.flow_state or {}), "risk": True, "care_over": 0}
     db.add(session)
     db.commit()

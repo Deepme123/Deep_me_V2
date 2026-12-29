@@ -917,6 +917,22 @@ def test_safety_turn_skips_the_choice_rewrite(ws_harness, monkeypatch):
     assert calls == [] and events[3]["message"] == "걱정돼. 아니면 지금 109에 전화해 볼래?"
 
 
+def test_safety_check_turn_skips_the_choice_and_emotion_rewrite(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [1]
+    store.flow_state = {"flow": "자유", "risk_at": 0}
+    _enable_judge(monkeypatch, JudgeResult())
+    _capture_stream(monkeypatch, "걱정돼. 지금 혼자야 아니면 누가 곁에 있어?")
+    calls = _stub_rewrite(monkeypatch, "쓰이면 안 됨")
+
+    with _open_ws(client) as ws:
+        events = _send_message_and_collect(ws, "계획은 없어", _TURN)
+
+    assert calls == [] and events[3]["message"] == "걱정돼. 지금 혼자야 아니면 누가 곁에 있어?"
+
+
 @pytest.mark.parametrize(
     ("risk_at", "judge"),
     [(-9, {"risk": True}), (0, {}), (0, {"wrap": True})],  # 안전 턴, 바로 다음 턴, 그 턴의 마무리 질문
@@ -935,6 +951,53 @@ def test_close_token_after_risk_never_closes_the_session(ws_harness, monkeypatch
         _send_message_and_collect(ws, "사라지고 싶어", _TURN)
         ws.send_json({"type": "ping"})
         assert _receive_non_step_event(ws)["type"] == "pong"
+
+
+def test_rewrite_that_drops_the_hotline_is_not_used(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [1]
+    _enable_judge(monkeypatch, JudgeResult(risk=True, urgent=True, harmed=True))
+    _capture_stream(monkeypatch, "지금 119에 전화해 줘. Wait typo.")
+    calls = _stub_rewrite(monkeypatch, "지금 전화해 줘.")
+
+    with _open_ws(client) as ws:
+        events = _send_message_and_collect(ws, "약 먹었어", _TURN)
+
+    assert len(calls) == 1 and "119" in events[3]["message"]
+
+
+@pytest.mark.parametrize(("risk", "calls_made"), [(True, 1), (False, 0)])
+def test_backwards_comfort_is_rewritten_only_when_the_user_is_at_risk(ws_harness, monkeypatch, risk, calls_made):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [1]
+    _enable_judge(monkeypatch, JudgeResult(risk=risk))
+    _capture_stream(monkeypatch, "오늘은 엄마 곁에 있어 줘.")
+    calls = _stub_rewrite(monkeypatch, "엄마한테 옆에 있어 달라고 해 줘.")
+
+    with _open_ws(client) as ws:
+        _send_message_and_collect(ws, "응", _TURN)
+
+    assert len(calls) == calls_made
+
+
+def test_harm_learned_a_turn_late_marks_the_session_as_risk(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [3]
+    _enable_judge(monkeypatch, JudgeResult(harmed=True))
+    _capture_stream(monkeypatch, "지금 119에 전화해 줘.")
+    marked = []
+    monkeypatch.setattr(emotion_ws, "session_mark_risk", lambda _db, session_id: marked.append(session_id))
+
+    with _open_ws(client) as ws:
+        _send_message_and_collect(ws, "어지러워", _TURN)
+
+    assert len(marked) == 1
 
 
 def test_goodbye_with_the_hotline_is_not_rewritten(ws_harness, monkeypatch):

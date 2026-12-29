@@ -86,15 +86,15 @@ created_at         TIMESTAMP
 
 -- LLM 생성 필드 (전부 NULL 가능)
 summary            VARCHAR
-core_emotions      JSONB    -- 배열: [{"emotion": "불안", "quote": "...", "reasoning": "..."}]
+core_emotions      JSONB    -- 배열: [{"primary": "불안", "sub": ["초조"], "quote": "...", "reasoning": ["..."]}]
 situation          VARCHAR  -- 레거시 필드 (situation_steps로 대체됨)
-situation_steps    JSONB    -- 배열: [{단계1}, {단계2}, ...], 1~4단계
+situation_steps    JSONB    -- 배열: [{"title": "...", "description": "...", "interpretations": ["..."]}], 최대 2개
 emotion            VARCHAR
 thoughts           JSONB    -- 감정별 생각 그룹 구조 (마이그레이션 0010에서 String→JSONB)
-physical_reactions JSONB    -- 배열: ["신체반응1", ...]  최대 4개
+physical_reactions JSONB    -- 배열: [{"title": "...", "description": "...", "primary": "불안"}], 최대 4개
 behaviors          VARCHAR
-behavior_patterns  JSONB    -- 배열: [{"pattern": "...", "frequency": "..."}]
-coping_actions     JSONB    -- 배열: [{...}]
+behavior_patterns  JSONB    -- 배열: [{"title": "...", "items": ["..."], "primary": "불안"}]
+coping_actions     JSONB    -- 배열: ["...", ...]
 tags               JSONB    -- 배열: ["직장스트레스", "관계"]
 insight            VARCHAR
 

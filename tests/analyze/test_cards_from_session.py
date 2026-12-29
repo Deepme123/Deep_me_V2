@@ -4,6 +4,7 @@
 """
 
 import os
+import warnings
 
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg2://user:pass@localhost/testdb")
 os.environ.setdefault("JWT_SECRET_KEY", "test-cards-secret")
@@ -116,9 +117,9 @@ def test_risk_comes_from_judge_and_user_words_not_card_text(db, monkeypatch, sai
 
 def test_risk_mark_survives_later_flow_state_saves(db, monkeypatch):
     session_id = _session_with_steps(db, DIALOGUE)
-    save_flow_state(db, session_id, {"flow": "자유"})
+    save_flow_state(db, session_id, {"flow": "자유", "care_over": 1})
     mark_session_risk(db, session_id)
-    assert db.get(EmotionSession, session_id).flow_state == {"flow": "자유", "risk": True}
+    assert db.get(EmotionSession, session_id).flow_state == {"flow": "자유", "risk": True, "care_over": 0}
     save_flow_state(db, session_id, default_flow_state())  # 상태를 못 읽어 기본값으로 저장하는 턴
     monkeypatch.setattr(card_store, "analyze_dialogue_to_card", lambda **_kwargs: sc.CardCreate(summary="요약"))
 
@@ -189,3 +190,29 @@ def test_transcript_keeps_dialogue_turns_and_drops_marker_steps(db):
         ("user", "USER", "My chest got tight."),
         ("assistant", "NOA", "You noticed body tension."),
     ]
+
+
+def test_full_card_dumps_without_serializer_warning(db):
+    """직렬화 경고에는 카드 내용이 함께 찍혀 서버 로그에 남는다(#209)."""
+    session_id = _session_with_steps(db, DIALOGUE)
+    payload = sc.CardCreate(
+        summary="요약",
+        core_emotions=[sc.EmotionEntry(primary="불안", sub=["초조"])],
+        situation="회의 전",
+        situation_steps=[sc.SituationStep(title="회의", description="발표를 앞둠")],
+        physical_reactions=[sc.PhysicalReactionItem(title="두근거림", description="가슴이 뜀", primary="불안")],
+        behavior_patterns=[sc.BehaviorPattern(title="미루기", items=["준비를 미룸"], primary="불안")],
+        coping_actions=["산책"],
+        tags=["회의"],
+        insight="통찰",
+        thoughts=[sc.ThoughtEntry(primary="불안", thoughts=["실수할 것 같음"])],
+    )
+    assert all(value for value in payload.model_dump().values())
+    card_store.store_card(db=db, session_id=session_id, payload=payload, turns=[])
+    db.expire_all()
+    card = db.exec(select(m.AnalysisCard)).one()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert card_store.card_has_meaningful_content(card)
+    assert card.physical_reactions == [{"title": "두근거림", "description": "가슴이 뜀", "primary": "불안"}]

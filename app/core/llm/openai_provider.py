@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Iterator, Sequence
 from app.core.llm_settings import default_reasoning_effort
 
 from .base import LLMProvider
+from .errors import is_account_blocked, is_timeout
 from .types import JSONValue, LLMJsonSchema, LLMMessage, LLMRequestOptions
 
 logger = logging.getLogger(__name__)
@@ -60,10 +61,13 @@ class OpenAIProvider(LLMProvider):
         settings: LLMSettings,
         client: Any | None = None,
         backup_models: Sequence[str] = (),
+        fail_fast: bool = False,
     ) -> None:
         self._settings = settings
         self._client = client
         self._backup_models = self._resolve_backup_models(backup_models)
+        # 뒤에 다른 회사가 기다릴 때 켠다. SDK 재시도와 시간 초과 뒤 예비 모델 시도를 빼 넘길 시간을 남긴다.
+        self._fail_fast = fail_fast
 
     def generate_text(
         self,
@@ -81,17 +85,21 @@ class OpenAIProvider(LLMProvider):
     ) -> Iterator[str]:
         resolved = self._resolve_options(options)
         client = self._get_client(timeout_sec=resolved.timeout_sec)
+        emitted = False
 
         if self._is_reasoning_model(resolved.model):
             try:
-                yield from self._stream_with_responses(
+                for piece in self._stream_with_responses(
                     client=client,
                     model=resolved.model,
                     messages=messages,
                     options=resolved,
-                )
+                ):
+                    emitted = True
+                    yield piece
                 return
             except Exception as exc:
+                self._raise_if_final(exc, emitted=emitted)
                 logger.warning(
                     "OpenAI responses stream failed for %s; falling back to chat: %s",
                     resolved.model,
@@ -101,14 +109,17 @@ class OpenAIProvider(LLMProvider):
         last_error: Exception | None = None
         for model in self._chat_fallback_models(resolved.model):
             try:
-                yield from self._stream_with_chat(
+                for piece in self._stream_with_chat(
                     client=client,
                     model=model,
                     messages=messages,
                     options=resolved,
-                )
+                ):
+                    emitted = True
+                    yield piece
                 return
             except Exception as exc:
+                self._raise_if_final(exc, emitted=emitted)
                 last_error = exc
                 logger.warning("OpenAI chat stream failed for %s: %s", model, exc)
 
@@ -138,6 +149,7 @@ class OpenAIProvider(LLMProvider):
             )
             return self._parse_json_response(response)
         except Exception as exc:
+            self._raise_if_final(exc)
             logger.warning(
                 "OpenAI responses JSON request failed for %s; falling back to chat: %s",
                 resolved.model,
@@ -157,12 +169,18 @@ class OpenAIProvider(LLMProvider):
                 )
                 return self._parse_json_response(response)
             except Exception as exc:
+                self._raise_if_final(exc)
                 last_error = exc
                 logger.warning("OpenAI chat JSON request failed for %s: %s", model, exc)
 
         raise RuntimeError(
             f"OpenAI JSON generation failed for model={resolved.model}; last={last_error}"
         ) from last_error
+
+    def _raise_if_final(self, exc: Exception, *, emitted: bool = False) -> None:
+        """다음 모델로 넘기지 않을 실패면 그대로 올린다. 이미 나간 답 뒤에 다른 답을 이어 붙이지 않는다."""
+        if emitted or is_account_blocked(exc) or (self._fail_fast and is_timeout(exc)):
+            raise RuntimeError(f"OpenAI request failed: {exc}") from exc
 
     def _chat_to_responses_format(self, response_format: dict[str, Any]) -> dict[str, Any]:
         # chat.completions uses {"type": "json_schema", "json_schema": {"name": ..., "schema": ...}}
@@ -262,7 +280,8 @@ class OpenAIProvider(LLMProvider):
             **build_openai_client_kwargs(
                 api_key=self._settings.openai_api_key or None,
                 timeout=timeout_sec,
-            )
+            ),
+            **({"max_retries": 0} if self._fail_fast else {}),
         )
 
     def _chat_fallback_models(self, primary_model: str) -> tuple[str, ...]:

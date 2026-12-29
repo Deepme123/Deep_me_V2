@@ -37,9 +37,9 @@ from app.backend.services.judge_service import (
     run_judge,
 )
 from app.backend.core.runtime_env import is_test_runtime
-from app.backend.services.convo_flow import endings_in
+from app.backend.services.convo_flow import endings_in, had_risk, with_new_harm
 from app.backend.services.turn_timing import NOT_REACHED, TurnTiming, format_turn_timing, ms_since
-from app.backend.services.reply_polish import rewrite_instruction, rewrite_rules, tidy_reply
+from app.backend.services.reply_polish import keeps_hotlines, rewrite_instruction, rewrite_rules, tidy_reply
 from app.backend.services.llm_service import (
     get_backend_llm_info,
     rewrite_noa_reply,
@@ -390,6 +390,7 @@ class _EmotionWSHandler:
             )
             result = None
         elapsed_ms = int((time.perf_counter() - started) * 1000)
+        result = with_new_harm(flow_state, result)
         if result is not None and result.risk:
             logger.warning("WS judge risk flagged | session_id=%s", self.session_id)
             # 노아 답이 실패해 턴이 버려져도 위험 기록은 남아야 하므로 흐름 상태와 따로 바로 저장한다.
@@ -578,7 +579,8 @@ class _EmotionWSHandler:
                 rewrite_rules(
                     draft,
                     [text for role, text in judge_convo if role == "user"],
-                    safety=decision.gives_hotline,
+                    safety=decision.gives_hotline or decision.safety_care,
+                    had_risk=had_risk(decision.state),
                     avoid_endings=decision.avoid_endings,
                 )
                 if CFG.JUDGE_ENABLED
@@ -599,6 +601,8 @@ class _EmotionWSHandler:
                     )
                     fixed = (fixed or "").replace(RESERVED_CONFIRM_CLOSE_TOKEN, "").strip()
                     before = draft
+                    if not keeps_hotlines(before, fixed):
+                        fixed = ""
                     if fixed:
                         draft = _clean(fixed)
                     # 고쳐 쓴 뒤에도 금지 어미가 남았으면(LLM이 또 어김) 로그로만 남기고 그대로 보낸다.

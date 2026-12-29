@@ -8,7 +8,7 @@ import pytest
 from app.core.llm.providers import effective_llm_models, llm_models_summary
 from app.core.llm_settings import DEFAULT_LLM_MODEL
 
-_MODEL_ENV = ("LLM_MODEL", "NEED_CARD_MODEL", "JUDGE_MODEL", "LLM_PROVIDER")
+_MODEL_ENV = ("LLM_MODEL", "NEED_CARD_MODEL", "JUDGE_MODEL", "LLM_PROVIDER", "LLM_FALLBACK_PROVIDER")
 D = DEFAULT_LLM_MODEL
 ROOT_DIR = Path(__file__).resolve().parents[2]
 
@@ -56,7 +56,7 @@ def test_summary_lists_models_without_secrets(monkeypatch):
 
     line = llm_models_summary()
 
-    assert line == "LLM models | provider=openai chat=m1 card=m1 desire=m1 judge=j1"
+    assert line == "LLM models | provider=openai chat=m1 card=m1 desire=m1 judge=j1 fallback=off chat_fallback=off"
     assert "sk-should-not-appear" not in line
 
 

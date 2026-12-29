@@ -12,6 +12,7 @@ def create_llm_provider(
     max_tokens_default: int = 800,
     max_tokens_override_names=(),
     timeout_default: float = 60.0,
+    fallback_model_names=(),
 ) -> LLMProvider:
     from .factory import create_llm_provider as _create_llm_provider
 
@@ -22,6 +23,7 @@ def create_llm_provider(
         max_tokens_default=max_tokens_default,
         max_tokens_override_names=max_tokens_override_names,
         timeout_default=timeout_default,
+        fallback_model_names=fallback_model_names,
     )
 
 
