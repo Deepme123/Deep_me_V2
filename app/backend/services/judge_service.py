@@ -16,7 +16,7 @@ from dataclasses import replace
 from typing import Any, Iterable, Optional
 
 from app.core.llm import LLMMessage, LLMRequestOptions
-from app.core.llm.providers import get_backend_provider
+from app.core.llm.providers import get_judge_provider
 from app.backend.services.convo_flow import (  # noqa: F401  (ws/테스트가 여기서 가져다 쓴다)
     FLOW_DEEP,
     FLOW_DEEP_MAX_TURNS,
@@ -143,7 +143,7 @@ def run_judge(
     if not judge_prompt or not conversation:
         return None
     try:
-        provider = get_backend_provider()
+        provider = get_judge_provider()
         text = provider.generate_text(
             messages=[
                 LLMMessage(role="system", content=judge_prompt),

@@ -92,7 +92,7 @@ def test_run_judge_returns_none_on_failure_or_empty_prompt(monkeypatch):
         def generate_text(self, **_):
             raise RuntimeError("down")
 
-    monkeypatch.setattr(js, "get_backend_provider", lambda: Boom())
+    monkeypatch.setattr(js, "get_judge_provider", lambda: Boom())
     assert js.run_judge("p", [("user", "a")]) is None
 
 
@@ -105,7 +105,7 @@ def test_run_judge_parses_provider_output(monkeypatch):
             seen["system"] = messages[0].content
             return '{"thread":"언제부터인지"}'
 
-    monkeypatch.setattr(js, "get_backend_provider", lambda: Ok())
+    monkeypatch.setattr(js, "get_judge_provider", lambda: Ok())
     monkeypatch.setenv("JUDGE_MODEL", "small-model")
     r = js.run_judge("judge-prompt", [("user", "a")])
     assert r.thread == "언제부터인지"
@@ -259,7 +259,7 @@ def test_run_judge_passes_judge_specific_reasoning_effort(monkeypatch):
             seen["input"] = messages[1].content
             return "{}"
 
-    monkeypatch.setattr(js, "get_backend_provider", lambda: Ok())
+    monkeypatch.setattr(js, "get_judge_provider", lambda: Ok())
     monkeypatch.setattr(js, "JUDGE_REASONING_EFFORT", "low")
     js.run_judge("p", [("user", "a")], covered={"상황"}, asked={"감정"}, remaining=["생각"])
     assert seen["effort"] == "low"

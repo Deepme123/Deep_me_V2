@@ -53,7 +53,7 @@ NEED_CARD_MODEL=
 공용 로더입니다. 모델은 `LLM_MODEL` → (욕구 분석만) `NEED_CARD_MODEL` → 코드 기본값 `DEFAULT_LLM_MODEL`
 (`app/core/llm_settings.py`, 현재 `gpt-6-luna`) 순으로 정합니다. 판단기는 `JUDGE_MODEL`이 없으면 감정대화 모델을 씁니다.
 기본값을 바꿀 때는 `DEFAULT_LLM_MODEL` 한 곳만 고칩니다.
-서버가 시작할 때 기능별 실제 모델을 한 줄로 남기므로(`LLM models | provider=… chat=… card=… desire=… judge=…`),
+서버가 시작할 때 기능별 실제 모델을 한 줄로 남기므로(`LLM models | provider=… chat=… card=… desire=… judge=… fallback=… chat_fallback=…`),
 `LLM_MODEL`을 빠뜨렸는지 로그로 확인할 수 있습니다.
 감정대화가 끝난 뒤 카드 생성 시간도 남깁니다(#146): `analysis card timing | ms=… ok=…`, `need card timing | score_ms=… card_wait_ms=… reflection_ms=… save_ms=… fallback=…`(욕구 점수 LLM·분석카드 대기·한마디 LLM·저장),
 `need card total timing | ms=…`(분석카드가 끝난 뒤 욕구 카드까지 더 걸린 시간 — 앱이 욕구 화면에서 기다리는 구간. `need card timing`은 REST 욕구 분석에서도 남음).
@@ -246,6 +246,27 @@ JUDGE_MODEL=
 CARD_MAX_TOKENS=4000
 NEED_CARD_MAX_TOKENS=3000
 ```
+
+### 자동 폴백 (#212)
+
+```env
+# 없으면 꺼짐. LLM_PROVIDER와 다른 회사여야 하고, 그 회사의 API 키가 필요
+LLM_FALLBACK_PROVIDER=anthropic
+# 필수. 없으면 판단기·분석 카드·욕구 카드의 폴백이 꺼진다
+LLM_FALLBACK_MODEL=
+# 노아가 쓰는 답(답변·고쳐 쓰기)만 다른 모델로. 없으면 LLM_FALLBACK_MODEL
+LLM_FALLBACK_CHAT_MODEL=
+```
+
+기본 회사가 실패한 요청을 다른 회사로 한 번 더 보냅니다. 감정대화·판단기·고쳐 쓰기·분석 카드·욕구 카드에 모두 적용됩니다.
+켜면 사용자 대화가 그 회사에도 전달되므로, 운영에서는 개인정보 처리방침을 먼저 확인합니다.
+크레딧 소진·키 오류처럼 회사 전체가 막힌 실패나 연이은 시간 초과면 잠시(`COOLDOWN_SEC`, `app/core/llm/fallback_provider.py`) 기본 회사를 건너뜁니다.
+폴백이 켜지면 기본 회사의 제한 시간은 설정값(`LLM_TIMEOUT_SEC` 등)보다 짧아지고(`PRIMARY_TIME_SHARE`), 남는 시간을 폴백이 씁니다.
+답이 이미 나가기 시작한 뒤에 끊기면 넘기지 않고 실패로 처리합니다.
+오류 채널(`DISCORD_ERROR_WEBHOOK_URL`)로 상태가 바뀔 때만 알립니다(`app/core/llm/fallback_alerts.py`): 🟠 대신 답하는 중, 🟢 회복, 🔴 둘 다 실패,
+🟡 회사 전체 장애로 보지 않는 실패(요청 한도 초과, 권한 오류, 빈 답 등)로 일부 요청만 폴백. 🔴과 🟡은 `REPEAT_ALERT_SEC` 안에 다시 보내지 않고, 🟡은 그사이 폴백한 건수를 다음 알림에 싣습니다. 회복은 기본 회사 호출이 성공해야 알 수 있어 대화가 없으면 늦게 옵니다.
+상태는 메모리에만 있어, 장애 중에 서버를 재시작하면 🟠이 다시 오고 재시작 사이에 회복되면 🟢은 오지 않습니다. Discord 전송에 실패한 알림도 다시 보내지 않습니다. 자세한 원인은 로그 `Primary LLM failed`에 있습니다.
+폴백이 켜지면 기본 회사가 막혀도 `/health/llm`은 정상으로 나오므로, 기본 회사의 장애는 이 알림으로 봅니다. 시작 로그 `LLM models | … fallback=…`로 켜졌는지 확인합니다.
 
 ### 모델만 변경
 
