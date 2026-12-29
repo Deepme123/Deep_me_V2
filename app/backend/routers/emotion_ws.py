@@ -578,7 +578,7 @@ class _EmotionWSHandler:
                 rewrite_rules(
                     draft,
                     [text for role, text in judge_convo if role == "user"],
-                    safety=decision.gives_hotline,
+                    safety=decision.gives_hotline or decision.safety_care,
                     avoid_endings=decision.avoid_endings,
                 )
                 if CFG.JUDGE_ENABLED

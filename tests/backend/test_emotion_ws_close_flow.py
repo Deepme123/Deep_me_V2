@@ -917,6 +917,22 @@ def test_safety_turn_skips_the_choice_rewrite(ws_harness, monkeypatch):
     assert calls == [] and events[3]["message"] == "걱정돼. 아니면 지금 109에 전화해 볼래?"
 
 
+def test_safety_check_turn_skips_the_choice_and_emotion_rewrite(ws_harness, monkeypatch):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [1]
+    store.flow_state = {"flow": "자유", "risk_at": 0}
+    _enable_judge(monkeypatch, JudgeResult())
+    _capture_stream(monkeypatch, "걱정돼. 지금 혼자야 아니면 누가 곁에 있어?")
+    calls = _stub_rewrite(monkeypatch, "쓰이면 안 됨")
+
+    with _open_ws(client) as ws:
+        events = _send_message_and_collect(ws, "계획은 없어", _TURN)
+
+    assert calls == [] and events[3]["message"] == "걱정돼. 지금 혼자야 아니면 누가 곁에 있어?"
+
+
 @pytest.mark.parametrize(
     ("risk_at", "judge"),
     [(-9, {"risk": True}), (0, {}), (0, {"wrap": True})],  # 안전 턴, 바로 다음 턴, 그 턴의 마무리 질문

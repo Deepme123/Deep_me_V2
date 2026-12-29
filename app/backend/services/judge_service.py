@@ -32,7 +32,7 @@ from app.backend.services.convo_flow import (  # noqa: F401  (ws/테스트가 �
     normalize_flow_state,
     remaining_items,
 )
-from app.backend.services.judge_types import CARD_ITEMS, JudgeResult
+from app.backend.services.judge_types import CARD_ITEMS, SAFETY_ITEMS, JudgeResult
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +58,11 @@ def _b(value: Any) -> bool:
     return value is True
 
 
+def _picked(value: Any, allowed: tuple[str, ...]) -> tuple[str, ...]:
+    """목록에서 정해 둔 이름만 남긴다."""
+    return tuple(v for v in (value if isinstance(value, list) else []) if isinstance(v, str) and v in allowed)
+
+
 def parse_judge_output(text: str) -> Optional[JudgeResult]:
     """모델 출력에서 JSON 객체를 꺼내 JudgeResult로 정규화한다. 실패 시 None."""
     if not text:
@@ -71,10 +76,6 @@ def parse_judge_output(text: str) -> Optional[JudgeResult]:
         return None
     if not isinstance(data, dict):
         return None
-    covered = data.get("covered")
-    covered_items = tuple(
-        c for c in (covered if isinstance(covered, list) else []) if isinstance(c, str) and c in CARD_ITEMS
-    )
     return JudgeResult(
         read=_s(data.get("read")),
         context=_s(data.get("context")),
@@ -88,9 +89,11 @@ def parse_judge_output(text: str) -> Optional[JudgeResult]:
         end_ok=_s(data.get("end_ok")),
         ask_item=_s(data.get("ask_item")),
         ask=_s(data.get("ask")),
-        covered=covered_items,
+        covered=_picked(data.get("covered"), CARD_ITEMS),
         wrap=_b(data.get("wrap")),
         risk=_b(data.get("risk")),
+        safety_done=_picked(data.get("safety_done"), SAFETY_ITEMS),
+        safety_ok=_b(data.get("safety_ok")),
     )
 
 

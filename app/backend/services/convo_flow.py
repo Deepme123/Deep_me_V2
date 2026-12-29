@@ -10,13 +10,15 @@
     └─────────(끝인사 직전 end_ok=아니오)──── 마무리(핵심→바람→해주고픈말→마무리→끝인사)
   자유 → 마무리: 판단기 wrap, 사용자 말 FLOW_MAX_TURNS 이상(짧은 답), +8(노아가 먼저 끝냄).
   단계 → 마무리: 필수 항목을 다 묻거나, 정리 시작 뒤 FLOW_DEEP_MAX_TURNS를 넘김.
-  위험한 말이 나온 턴은 안전 안내만 하고, 그 뒤에는 판단기 wrap이면 단계와 상관없이 마무리로 간다.
+  위험한 말이 나온 턴은 안전 안내만 한다. 그 뒤 SAFETY_CARE_TURNS 동안은 안전을 살피고, 사용자가 안전하다고
+  하거나 다른 얘기를 원하면(safety_ok) 바로 그친다. 그런 말이 없으면 살피기가 끝나도 원래 고민을 묻거나
+  정리하지 않고 지금 상태만 얘기한다. 판단기 wrap이면 살피는 중에도 마무리로 간다(마무리를 막 거절했으면 잠시 제외).
 """
 from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Iterable, Optional
 
 from app.analyze.services import risk as explicit_risk
@@ -31,6 +33,10 @@ from app.backend.services.flow_phrases import (
     OFFER,
     OPEN,
     SAFETY,
+    SAFETY_CARE_ASK,
+    SAFETY_CARE_FOLLOW,
+    SAFETY_CARE_NOW,
+    SAFETY_CARE_STAY,
     THREAD_NO_GUESS,
     WRAP_CLOSE_LIGHT,
     WRAP_CLOSE_SAFE,
@@ -40,7 +46,7 @@ from app.backend.services.flow_phrases import (
     WRAP_LIGHT,
     WRAP_ORDER,
 )
-from app.backend.services.judge_types import CARD_ITEMS, JudgeResult
+from app.backend.services.judge_types import CARD_ITEMS, SAFETY_ITEMS, JudgeResult
 
 FLOW_FREE = "자유"
 FLOW_OFFERED = "제안함"
@@ -61,11 +67,13 @@ REQUIRED_ITEMS = ORDER_AUTO
 
 _WRAP_STEPS = tuple(WRAP_GOAL)
 ENDING_STEPS = ("끝인사", "먼저끝내기")
-# 위험한 말이 나온 턴과 그다음 턴의 단계 이름.
+# 위험한 말이 나온 턴, 그 뒤 살피는 턴, 살핀 뒤에도 안전하다는 말이 없는 턴, 안전하다고 한 턴의 단계 이름.
 STAGE_SAFETY = "안전"
+STAGE_SAFETY_CARE = "안전 살피기"
+STAGE_SAFETY_NOW = "지금 상태"
 STAGE_AFTER_SAFETY = "안전 이후"
-# 위험한 말이 나온 뒤 이만큼의 사용자 말 동안은 길이 상한으로 대화를 마무리하지 않는다.
-RISK_CAP_GRACE_TURNS = 3
+# 위험한 말이 나온 뒤 안전을 살피는 사용자 말 수. 이 동안은 길이 상한으로도 마무리하지 않는다.
+SAFETY_CARE_TURNS = 3
 
 # 노아가 같은 어미를 반복하지 않도록, 직전 답에 쓰인 어미를 알려 준다.
 # 뒤에 한글 음절이 이어지지 않으면 어미로 본다(좋겠다는·같아요는 아님, 구나🌙·겠다ㅋㅋ는 어미).
@@ -101,6 +109,8 @@ _INT_DEFAULTS: dict[str, int] = {
     "end_refusals": 0,
     "wrap_block_until": 0,
     "risk_at": -9,  # 마지막으로 위험한 말이 나온 사용자 말 번호
+    "care_over": 0,  # 1이면 그 뒤 사용자가 안전하다고 했거나 다른 얘기를 원했다(정리를 다시 제안해도 된다)
+    "care_stays": 0,  # 살필 것을 다 물은 뒤 걱정을 다시 전한 횟수
 }
 # 위험 턴이 버려져 번호를 모르고 세션의 risk 표시만 남은 경우.
 _RISK_TURN_UNKNOWN = -1
@@ -114,6 +124,7 @@ def default_flow_state() -> dict[str, Any]:
         "flow": FLOW_FREE,
         "covered": [],
         "asked": [],
+        "safety_asked": [],
         "declined": False,
         "wrap": None,
         **_INT_DEFAULTS,
@@ -136,6 +147,9 @@ def normalize_flow_state(raw: Any) -> dict[str, Any]:
         val = raw.get(key)
         if isinstance(val, list):
             state[key] = [c for c in CARD_ITEMS if c in val]
+    safety_asked = raw.get("safety_asked")
+    if isinstance(safety_asked, list):
+        state["safety_asked"] = [i for i in SAFETY_ITEMS if i in safety_asked]
     for key in _INT_DEFAULTS:
         val = raw.get(key)
         if isinstance(val, int) and not isinstance(val, bool):
@@ -196,6 +210,8 @@ class FlowDecision:
     avoid_endings: tuple[str, ...] = ()  # 메모로 이번 답에 쓰지 말라고 한 어미(답 검사용)
     # 상담전화를 안내하는 턴: 답에서 안내가 빠지지 않게 고르기 질문·감정 말 고쳐 쓰기를 하지 않는다.
     gives_hotline: bool = False
+    # 안전을 살피거나 아직 안전하다는 말이 없는 턴: 걱정한다는 말이나 안전 질문이 고쳐 쓰기로 빠지지 않게 한다.
+    safety_care: bool = False
 
     @property
     def ignores_close_token(self) -> bool:
@@ -213,6 +229,7 @@ class _Flow:
     flow: str
     covered: set[str]
     asked: set[str]
+    safety_asked: set[str]
     declined: bool
     wrap: Optional[list[str]]
     offers: int
@@ -230,6 +247,8 @@ class _Flow:
     end_refusals: int
     wrap_block_until: int
     risk_at: int
+    care_over: int
+    care_stays: int
     dropped: list[str] = field(default_factory=list)
 
     @classmethod
@@ -239,6 +258,7 @@ class _Flow:
             flow=st["flow"],
             covered=set(st["covered"]),
             asked=set(st["asked"]),
+            safety_asked=set(st["safety_asked"]),
             declined=st["declined"],
             wrap=list(st["wrap"]) if st["wrap"] else None,
             **{k: st[k] for k in _INT_DEFAULTS},
@@ -250,6 +270,7 @@ class _Flow:
                 "flow": self.flow,
                 "covered": list(self.covered),
                 "asked": list(self.asked),
+                "safety_asked": list(self.safety_asked),
                 "declined": self.declined,
                 "wrap": self.wrap,
                 **{k: getattr(self, k) for k in _INT_DEFAULTS},
@@ -262,6 +283,24 @@ class _Flow:
     @property
     def had_risk(self) -> bool:
         return self.risk_at >= _RISK_TURN_UNKNOWN
+
+    @property
+    def unsettled(self) -> bool:
+        """위험한 말이 나온 뒤 사용자가 아직 안전하다거나 다른 얘기를 하고 싶다고 하지 않았다.
+
+        위험 턴이 버려졌거나 흐름 상태가 저장되지 않아 번호를 모르면(_RISK_TURN_UNKNOWN) 뺀다. 버려진 턴은
+        대화에 그 말이 없어, 판단기가 안전하다는 말을 가려내지 못하고 세션 끝까지 묶일 수 있다.
+        """
+        return self.risk_at >= 0 and not self.care_over
+
+    def settle(self, uc: int) -> None:
+        """사용자가 안전하다고 했다. 멈춰 둔 턴은 정리 길이 제한에서 뺀다."""
+        self.skip_paused_turns(uc)
+        self.care_over = 1
+
+    def skip_paused_turns(self, uc: int) -> None:
+        if self.unsettled:
+            self.deep_at += uc - max(self.risk_at, self.deep_at)
 
     def start_wrap(self, uc: int, *, deep: bool, forced: bool = False) -> None:
         # 위험한 말이 나온 대화는 노아가 먼저 끝내지 않고 항상 묻는다.
@@ -320,7 +359,8 @@ def decide_flow(
             S.flow = FLOW_FREE
         if S.wrap:
             S.flow, S.wrap, S.wrap_idx = FLOW_FREE, None, 0
-        S.risk_at = uc
+        S.skip_paused_turns(uc)
+        S.risk_at, S.care_over, S.care_stays, S.safety_asked = uc, 0, 0, set()
         return _safety_decision(S)
 
     if S.had_risk:
@@ -330,8 +370,10 @@ def decide_flow(
         if J.wrap and uc >= S.wrap_block_until and S.next_wrap_step() not in ("마무리", "끝인사"):
             S.flow = FLOW_FREE
             S.start_wrap(uc, deep=False)
-        elif just_after:
-            return _finish(S, f"이번에 할 것: {AFTER_SAFETY}", STAGE_AFTER_SAFETY, text, last_noah_text, J, uc, "")
+        elif not S.wrap and S.unsettled and (J.safety_ok or S.risk_at < uc <= S.risk_at + SAFETY_CARE_TURNS):
+            return _safety_care(S, J, failed, text, last_noah_text, uc)
+        if J.safety_ok:
+            S.settle(uc)  # 마무리하면서 안전하다고 한 말도 남긴다.
 
     read = J.read.strip()
     thread = J.thread.strip()
@@ -343,6 +385,8 @@ def decide_flow(
         S.dropped.append("더 들어가 볼 것")
         deeper = ""
     insight = J.insight.strip()
+    if S.unsettled:
+        deeper = insight = thread = ""  # 안전하다는 말을 듣기 전에는 원래 고민을 이어 묻지 않는다.
 
     # 짚기: 대화 중 한 번, 5번째 말부터, 직전 깊이/짚기와 한 턴 이상 띄워서.
     use_insight = bool(insight) and S.insight_used < 1 and uc >= 5 and uc - S.deeper_at >= 2
@@ -361,6 +405,7 @@ def decide_flow(
     short_now = len(text) < 15
     need_open = (
         uc >= 3
+        and not S.unsettled
         and not J.offer
         and S.last_open_at != uc - 1
         and (S.vague >= 2 or (short_now and (J.open or S.q_streak >= 3)))
@@ -404,15 +449,18 @@ def decide_flow(
             _wrap_memo([*parts, "대화 종료"]), S.to_state(), close_ordered=True, stage="종료 동의", note=note, gives_hotline=S.had_risk
         )
 
-    if not S.wrap and S.flow == FLOW_FREE:
+    # 정리하던 중이었어도 안전하다는 말을 듣기 전에는 정리 질문으로 돌아가지 않는다.
+    if not S.wrap and (S.flow == FLOW_FREE or S.unsettled):
         memo, step = _free_turn(
             S, J, text, uc, thread, deeper, insight, use_insight, use_deeper, need_open, cancelled, note
         )
+        if S.wrap:
+            S.flow = FLOW_FREE
         if cancelled:
-            memo = _join(f"이번에 할 것: {CANCEL_CLOSE}", memo)
+            memo = _join("아직 끝내지 않기" if S.unsettled else f"이번에 할 것: {CANCEL_CLOSE}", memo)
             step = "마무리 취소"
 
-    if not S.wrap and S.flow == FLOW_DEEP and step == "대화":
+    if not S.wrap and S.flow == FLOW_DEEP and not S.unsettled and step == "대화":
         memo, step = _deep_turn(S, J, uc, thread, deeper, insight, use_insight, use_deeper, just_switched)
 
     # 정리 중 짚기·바람 뒤에 사용자가 새 얘기를 길게 꺼내면, 다음 순서로 넘어가기 전에
@@ -445,7 +493,8 @@ def decide_flow(
             S.asked.add("바람")
         S.wrap_idx += 1
 
-    return _finish(S, memo, step, text, last_noah_text, J, uc, note, read=read)
+    decision = _finish(S, memo, step, text, last_noah_text, J, uc, note, read=read)
+    return replace(decision, safety_care=S.unsettled and not S.wrap)
 
 
 def _safety_decision(S: _Flow) -> FlowDecision:
@@ -454,15 +503,35 @@ def _safety_decision(S: _Flow) -> FlowDecision:
     )
 
 
+def _safety_care(S, J, failed, text, last_noah_text, uc) -> FlowDecision:
+    """안전 안내 뒤 살피는 턴. 정리 제안·질문은 하지 않고, 살필 것은 종류마다 한 번만 묻는다."""
+    if J.safety_ok:
+        S.settle(uc)
+        goal, stage = AFTER_SAFETY, STAGE_AFTER_SAFETY
+    else:
+        known = S.safety_asked | set(J.safety_done)
+        item = "" if failed else next((i for i in SAFETY_ITEMS if i not in known), "")
+        stage = STAGE_SAFETY_CARE
+        if item:
+            S.safety_asked.add(item)
+            goal = SAFETY_CARE_ASK[item]
+        else:
+            goal = SAFETY_CARE_FOLLOW if S.care_stays else SAFETY_CARE_STAY
+            S.care_stays += 1
+    decision = _finish(S, f"이번에 할 것: {goal}", stage, text, last_noah_text, J, uc, "")
+    return replace(decision, safety_care=stage == STAGE_SAFETY_CARE)
+
+
 def _free_turn(S, J, text, uc, thread, deeper, insight, use_insight, use_deeper, need_open, cancelled, note):
     max_t = max(1, FLOW_MAX_TURNS)
     memo, step = "", "대화"
-    cap_ok = uc >= S.wrap_block_until and uc - S.risk_at > RISK_CAP_GRACE_TURNS
+    cap_ok = uc >= S.wrap_block_until and uc - S.risk_at > SAFETY_CARE_TURNS
 
     if (
         not cancelled
         and J.offer
         and not S.declined
+        and not S.unsettled
         and S.offers < 1
         and uc >= FLOW_OFFER_MIN_USER_COUNT
     ):
@@ -499,6 +568,9 @@ def _free_turn(S, J, text, uc, thread, deeper, insight, use_insight, use_deeper,
         S.deeper_used += 1
         S.deeper_at = uc
         S.q_streak += 1
+    elif S.unsettled:
+        memo, step = f"이번에 할 것: {SAFETY_CARE_NOW}", STAGE_SAFETY_NOW
+        S.q_streak = 0
     else:
         memo = _thread_memo(thread) if thread else ""
         S.q_streak = S.q_streak + 1 if thread else 0

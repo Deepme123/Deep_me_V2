@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 CARD_ITEMS = ("상황", "감정", "신체반응", "생각", "기준", "대처행동", "바람")
+# 위험한 말이 나온 뒤 살필 것. 이 순서로 아직 모르는 것을 하나씩 묻는다(convo_flow).
+SAFETY_ITEMS = ("계획", "곁에 있는 사람", "알릴 사람")
 
 
 @dataclass(frozen=True)
@@ -23,6 +25,8 @@ class JudgeResult:
     covered: tuple[str, ...] = field(default_factory=tuple)
     wrap: bool = False
     risk: bool = False
+    safety_done: tuple[str, ...] = field(default_factory=tuple)  # SAFETY_ITEMS 중 이미 묻거나 들은 것
+    safety_ok: bool = False  # 지금 안전하다거나 다른 얘기를 하고 싶다고 분명히 말함
 
     @property
     def wants_close(self) -> bool:
