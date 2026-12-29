@@ -1,3 +1,4 @@
+import logging
 from uuid import UUID
 from typing import List, Optional
 
@@ -7,6 +8,8 @@ from sqlmodel import Session, func, select
 from app.core.models.emotion import EmotionSession
 from app.desire.models.need_card import NeedCardResult, NeedCardScore, UserNeedSelection
 from app.desire.schemas.need_card import NeedScore
+
+logger = logging.getLogger(__name__)
 
 
 def get_last_need_card_result_by_user(
@@ -93,6 +96,14 @@ def save_user_need_selection(
     selected_codes: List[str],
     session_id: Optional[UUID] = None,
 ) -> UserNeedSelection:
+    """session_id가 user_id의 세션이 아니거나 없으면 세션 연결만 비우고 선택은 저장한다."""
+    if session_id is not None:
+        owner_id = session.exec(
+            select(EmotionSession.user_id).where(EmotionSession.session_id == session_id)
+        ).first()
+        if owner_id != user_id:
+            logger.warning("need selection saved without session (missing or not owned)")
+            session_id = None
     selection = UserNeedSelection(
         user_id=user_id, selected_codes=selected_codes, session_id=session_id
     )
