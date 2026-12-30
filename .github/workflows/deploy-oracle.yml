@@ -17,11 +17,12 @@ on:
       ssh_key: {required: false}
       discord_webhook_url: {required: false}
 
-# 호출되는 워크플로는 부르는 쪽 권한을 줄이기만 한다. actions: read(운영 알림 변경 내역의 기준 실행 조회, #165)는
-# 부르는 쪽(deploy-test.yml·deploy-prod.yml)도 모두 줘야 시작된다.
+# 호출되는 워크플로는 부르는 쪽 권한을 줄이기만 한다. actions: read(운영 알림 변경 내역의 기준 실행 조회, #165)와
+# packages: read(ci.yml이 GHCR에서 Postgres 이미지를 받음, #218)는 부르는 쪽(deploy-test.yml·deploy-prod.yml)도 모두 줘야 시작된다.
 permissions:
   contents: read
   actions: read
+  packages: read
 
 jobs:
   # 검사하고 배포할 커밋. push는 그 커밋, 수동 실행은 실행 시점의 그 브랜치.

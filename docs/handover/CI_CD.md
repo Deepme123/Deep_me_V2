@@ -14,7 +14,7 @@ Oracle 배포의 공용 워크플로(`deploy-oracle.yml`, 테스트 `deploy-test
 |-----|------|
 | `lint` | `ruff check .`(ruff 0.17.6 고정, 규칙은 `pyproject.toml`) |
 | `test` | `pip install -r requirements.txt` → `pytest tests/ -v` |
-| `migrations` | Postgres 17 서비스 컨테이너 기동(이미지는 Docker Hub 대신 AWS 공개 저장소 `public.ecr.aws/docker/library/postgres:17`, #171) → `alembic upgrade head` → `alembic check`(모델 ↔ 마이그레이션 드리프트 검사) |
+| `migrations` | Postgres 17 서비스 컨테이너 기동(이미지는 `mirror-postgres.yml`이 GHCR에 복사해 둔 `ghcr.io/deepme123/postgres:17`. 매주 갱신하며 예약 실행은 `main`에 있는 파일 기준, #218) → `alembic upgrade head` → `alembic check`(모델 ↔ 마이그레이션 드리프트 검사) |
 | `health-cron` | `node --test workers/health-cron/test/index.test.mjs`(운영 서버 외부 감시 Worker) |
 
 `lint`는 오류 규칙(E4·E7·E9·F)과 FastAPI 권장 패턴(`FAST`: 의존성은 `Annotated`로), async 안의 블로킹 호출(`ASYNC`),
@@ -57,7 +57,7 @@ async 경로 안의 동기 DB 호출은 ruff가 잡지 못하므로 리뷰로 �
 그 커밋의 `ci.yml`을 먼저 돌리고, 통과하면 VM의 배포 스크립트(`deploy/oracle-test/deploy.sh`, VM의 `/etc/deepme/deploy.conf`로 운영 값 사용)가 정확히 그 커밋을 배포합니다.
 배포 키는 Secret `ORACLE_PROD_SSH_KEY`, 알림은 `DISCORD_WEBHOOK_URL_ORACLE_PROD`가 있을 때만 운영 채널로 보냅니다(라벨 `[운영]`, 테스트는 `[테스트]`). 운영 알림에는 "변경 내역"을 붙입니다: 같은 워크플로가 마지막으로 성공한 배포의 커밋부터
 이번 커밋까지의 커밋 제목(머지 커밋 제외, 제목 150자·전체 900자, 넘치면 "외 N건"). 성공한 배포가 없으면 배포 커밋의 첫 부모 이후입니다(`deploy/oracle-test/changes.jq`, #165).
-이 조회 때문에 공용 워크플로와 부르는 쪽(`deploy-test.yml`·`deploy-prod.yml`) 모두 `actions: read` 권한을 줍니다. 테스트 알림은 커밋 한 줄 그대로입니다. 구성은 `deploy/oracle-prod/README.md`.
+이 조회 때문에 공용 워크플로와 부르는 쪽(`deploy-test.yml`·`deploy-prod.yml`) 모두 `actions: read` 권한을 줍니다. CI가 GHCR 이미지를 받는 `packages: read`도 세 파일에 모두 있어야 배포가 시작됩니다(#218). 테스트 알림은 커밋 한 줄 그대로입니다. 구성은 `deploy/oracle-prod/README.md`.
 
 ---
 
