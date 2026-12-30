@@ -243,6 +243,14 @@ LLM 정상 동작 확인:
 curl http://localhost:8000/health/llm
 ```
 
+판단기 프롬프트(`app/backend/resources/judge_prompt.txt`)나 모델을 바꿀 때는 문장 모음을 전후로 돌려 문장마다 틀린 횟수를 비교합니다.
+실제 LLM을 부르므로(기본 문장마다 8번) CI에서는 돌리지 않습니다. 같은 프롬프트도 돌릴 때마다 횟수가 달라지니, 차이가 작으면 다시 재 봅니다.
+```bash
+.venv/bin/python scripts/judge_cases_eval.py --out before.json       # 바꾸기 전
+.venv/bin/python scripts/judge_cases_eval.py --baseline before.json  # 바꾼 뒤
+```
+새로 찾은 오판은 지어낸 문장으로 바꿔 `tests/judge_cases/safety_ending.json`에 추가합니다(사용자 대화 원문은 넣지 않음).
+
 ---
 
 ## 9. 자주 발생하는 문제
