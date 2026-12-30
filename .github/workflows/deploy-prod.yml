@@ -20,6 +20,8 @@ permissions:
   contents: read
   # 알림 변경 내역의 기준 실행 조회(deploy-oracle.yml)
   actions: read
+  # ci.yml이 GHCR에서 Postgres 이미지를 받는다(#218)
+  packages: read
 
 # 알림은 DISCORD_WEBHOOK_URL_ORACLE_PROD(운영 채널)로 보낸다.
 jobs:

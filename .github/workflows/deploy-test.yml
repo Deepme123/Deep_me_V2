@@ -20,6 +20,8 @@ permissions:
   contents: read
   # 공용 deploy-oracle.yml이 요구한다(운영 알림 변경 내역용, 테스트는 쓰지 않음)
   actions: read
+  # ci.yml이 GHCR에서 Postgres 이미지를 받는다(#218)
+  packages: read
 
 jobs:
   deploy:

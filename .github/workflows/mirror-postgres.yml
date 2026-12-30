@@ -1,0 +1,42 @@
+name: Mirror Postgres image
+
+# CI(ci.yml migrations)가 쓰는 Postgres 이미지를 GHCR에 복사한다. 공개 저장소에서 바로 받으면 공용 IP 한도 등으로 자주 실패한다(#218).
+# 복사에 실패해도 CI는 이미 복사해 둔 이미지를 쓴다.
+on:
+  # 같은 17 태그에 나오는 보안 업데이트를 반영한다(월요일 03:23 KST). 기본 브랜치(main)에 있는 파일만 예약 실행된다.
+  schedule:
+    - cron: "23 18 * * 0"
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/mirror-postgres.yml]
+
+permissions:
+  packages: write
+
+concurrency:
+  group: mirror-postgres
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TARGET: ghcr.io/deepme123/postgres:17
+    steps:
+      - name: Log in to GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      # 러너(amd64)용만 옮긴다. 모든 아키텍처를 한꺼번에 복사하면 AWS 요청 한도(429)에 걸릴 수 있다.
+      - name: Copy
+        run: |
+          for source in public.ecr.aws/docker/library/postgres:17 docker.io/library/postgres:17; do
+            if docker pull "$source"; then
+              docker tag "$source" "$TARGET"
+              docker push "$TARGET"
+              exit 0
+            fi
+            echo "::warning::$source 에서 받지 못함"
+          done
+          exit 1
