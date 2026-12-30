@@ -20,6 +20,7 @@ from app.backend.core import tokens
 from app.backend.routers import auth as auth_router
 from app.backend.services import ws_protocol
 from app.core.auth import get_token_user
+from app.db.session import get_session
 
 ALLOWED = "https://web-test.deepme.site"
 
@@ -112,6 +113,7 @@ def api():
     def write(user_id: Annotated[str, Depends(get_token_user)]):
         return {"user_id": user_id}
 
+    app.dependency_overrides[get_session] = lambda: SimpleNamespace(get=lambda *_a: None)
     return TestClient(app)
 
 
@@ -187,7 +189,7 @@ def test_cookie_auth_rejects_deletion_requested_user(monkeypatch):
     from app.core import auth as core_auth
     from app.db import session as db_session
 
-    deleted = SimpleNamespace(deletion_requested_at=object())
+    deleted = SimpleNamespace(deletion_requested_at=object(), tokens_valid_after=None)
     app = FastAPI()
 
     @app.get("/strict")

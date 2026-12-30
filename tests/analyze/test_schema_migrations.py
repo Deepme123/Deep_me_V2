@@ -9,7 +9,7 @@ from uuid import uuid4
 ROOT_DIR = Path(__file__).resolve().parents[2]
 TMP_DIR = ROOT_DIR / ".tmp-alembic-tests"
 # 마이그레이션을 추가하면 이 값만 바꾼다.
-HEAD_REVISION = "0024_align_prod_schema"
+HEAD_REVISION = "0025_user_tokens_valid_after"
 
 
 def _run_alembic(tmp_db: Path, revision: str) -> None:

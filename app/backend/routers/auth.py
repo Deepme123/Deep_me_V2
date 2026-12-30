@@ -16,6 +16,7 @@ from app.db.session import get_session
 from app.backend.models.user import User
 from app.backend.models.refresh_token import RefreshToken
 from app.backend.services.auth_service import refresh_tokens
+from app.backend.services.token_revocation import revoke_refresh_tokens
 from app.backend.core.tokens import (
     ACCESS_MIN,
     clear_access_cookie,
@@ -28,7 +29,6 @@ from app.backend.core.tokens import (
     clear_refresh_cookie,
 )
 from app.core.auth import get_current_user_optional
-from app.core.clock import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -325,13 +325,7 @@ def logout(
     토큰이 이미 만료됐어도 쿠키는 지운다(만료된 쿠키를 지울 방법이 로그아웃뿐이다).
     """
     if current_user_id:
-        for row in db.exec(
-            select(RefreshToken).where(
-                RefreshToken.user_id == UUID(current_user_id),
-                RefreshToken.revoked_at.is_(None),
-            )
-        ):
-            row.revoked_at = utcnow()
+        revoke_refresh_tokens(db, UUID(current_user_id))
         db.commit()
 
     clear_refresh_cookie(response)

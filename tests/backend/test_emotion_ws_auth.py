@@ -27,7 +27,7 @@ class FakeDB:
     def get(self, model, pk):
         model_name = getattr(model, "__name__", "")
         if model_name == "User":
-            return SimpleNamespace(user_id=pk, deletion_requested_at=None)
+            return SimpleNamespace(user_id=pk, deletion_requested_at=None, tokens_valid_after=None)
         if model_name == "EmotionSession" and self.session and self.session.session_id == pk:
             return self.session
         return None
@@ -126,7 +126,7 @@ def test_websocket_rejects_deletion_requested_user(monkeypatch):
     class DeletionRequestedDB(FakeDB):
         def get(self, model, pk):
             if getattr(model, "__name__", "") == "User":
-                return SimpleNamespace(user_id=pk, deletion_requested_at=object())
+                return SimpleNamespace(user_id=pk, deletion_requested_at=object(), tokens_valid_after=None)
             return super().get(model, pk)
 
     fake_db = DeletionRequestedDB()

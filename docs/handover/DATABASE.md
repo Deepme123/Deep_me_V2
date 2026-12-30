@@ -41,6 +41,7 @@ name       VARCHAR
 email      VARCHAR     UNIQUE INDEX
 created_at TIMESTAMP   DEFAULT now()
 deletion_requested_at TIMESTAMP NULL  -- 탈퇴 예약 시각(마이그레이션 0016). 유예(ACCOUNT_DELETION_GRACE_MINUTES)가 지나면 스케줄러가 삭제
+tokens_valid_after TIMESTAMP NULL  -- 이 시각 전에 발급된 토큰은 무효(마이그레이션 0025). NULL이면 막지 않음
 ```
 
 ### 3.2 `emotionsession`
@@ -249,7 +250,8 @@ alembic/
     ├── 0021_add_prompt_revision.py                 # promptrevision 테이블 추가 (테스트 서버 프롬프트 연구용)
     ├── 0022_emotionsession_flow_state.py           # emotionsession.flow_state 칼럼 추가 (대화 흐름 상태)
     ├── 0023_drop_usertask.py                       # usertask 삭제 (마이그레이션 밖에서 생긴 빈 테이블, IF EXISTS)
-    └── 0024_align_prod_schema.py                   # stamp로 시작한 운영 DB를 0001과 맞춤(고아 세션 삭제, 외래 키·CASCADE·유니크 제약, 인덱스). 이미 맞는 DB는 바꾸지 않고 SQLite는 건너뜀(#195)
+    ├── 0024_align_prod_schema.py                   # stamp로 시작한 운영 DB를 0001과 맞춤(고아 세션 삭제, 외래 키·CASCADE·유니크 제약, 인덱스). 이미 맞는 DB는 바꾸지 않고 SQLite는 건너뜀(#195)
+    └── 0025_user_tokens_valid_after.py             # user.tokens_valid_after 칼럼 추가 (로그인 토큰 끊기, #223)
 ```
 
 ### 4.2 마이그레이션 명령어
