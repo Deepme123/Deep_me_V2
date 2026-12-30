@@ -120,6 +120,20 @@ CI의 `alembic check`는 빈 DB에 마이그레이션을 처음부터 적용해 
 되돌릴 때 `sudo systemctl restart deepme-prod`. `alembic downgrade`가 필요하면 소유자 계정으로 돌린다
 (`sudo systemd-run --wait --pipe --uid=deepme --gid=deepme --property=EnvironmentFile=/etc/deepme/migrate.env --working-directory=/opt/deepme/app /opt/deepme/venv/bin/alembic downgrade <리비전>`).
 
+## 로그인 끊기
+
+토큰 유출이나 휴대폰 분실을 알게 되면 그 사용자의 로그인을 모든 기기에서 끊는다(#223). 그 사용자는 다시 로그인하면 되고 데이터는 그대로다.
+사용자 ID는 `deepme_readonly`로 `user` 테이블에서 찾는다. 먼저 `--apply` 없이 돌려 대상을 확인한다.
+
+```bash
+sudo systemd-run --wait --pipe --uid=deepme --gid=deepme --property=EnvironmentFile=/etc/deepme/prod.env \
+  --working-directory=/opt/deepme/app /opt/deepme/venv/bin/python scripts/revoke_user_tokens.py <user_id> [--apply]
+```
+
+이 기능이 없는 이전 코드로 되돌린 동안에는 끊은 토큰이 다시 통과한다. 마이그레이션 0025까지 되돌렸다면 다시 배포한 뒤 다시 끊어야 한다.
+
+이미 열려 있는 감정대화는 그 사용자가 다음 말을 보낼 때 닫힌다. 앱 재시작은 필요 없다.
+
 ## 그 밖에 VM에 설치한 것
 
 - 회수 방지 타이머(`deepme-keepalive.timer`, 테스트 서버와 같은 파일), journald 1GB·30일

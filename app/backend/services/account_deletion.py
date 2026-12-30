@@ -14,6 +14,7 @@ from app.backend.services.deletion_notify import (
     notify_deletion_completed,
     notify_deletion_requested,
 )
+from app.backend.services.token_revocation import revoke_refresh_tokens
 from app.core.models.emotion import EmotionSession, EmotionStep
 from app.core.clock import utcnow
 
@@ -42,14 +43,7 @@ def schedule_account_deletion(db: Session, user: User, reason_codes: list[int]) 
         user.email = f"deleted+{user.user_id}@deepme.invalid"
         db.add(user)
 
-    for row in db.exec(
-        select(RefreshToken).where(
-            RefreshToken.user_id == user.user_id,
-            RefreshToken.revoked_at.is_(None),
-        )
-    ):
-        row.revoked_at = utcnow()
-
+    revoke_refresh_tokens(db, user.user_id)
     db.commit()
 
     scheduled_at = user.deletion_requested_at + timedelta(minutes=ACCOUNT_DELETION_GRACE_MINUTES)

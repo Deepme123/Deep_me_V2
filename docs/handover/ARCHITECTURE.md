@@ -337,6 +337,10 @@ Access Token 만료(`ACCESS_TOKEN_EXPIRE_MINUTES`)는 `app/backend/core/tokens.p
 **재사용 감지**: 이미 revoked된 RefreshToken으로 요청 시 해당 유저의 **모든
 RefreshToken 일괄 삭제** (탈취 대응) — `app/backend/core/tokens.py` 참조.
 
+**로그인 끊기**: 운영자가 한 사용자의 토큰을 모두 무효로 할 수 있습니다(`scripts/revoke_user_tokens.py`).
+`user.tokens_valid_after`보다 먼저 발급된(`iat`) 토큰은 REST·WebSocket·`/auth/refresh`에서 거절합니다
+(`app/core/auth.py`의 `is_token_revoked`). 실행 방법은 `deploy/oracle-prod/README.md`에 있습니다.
+
 ---
 
 ## 5. LLM 프로바이더 추상화
