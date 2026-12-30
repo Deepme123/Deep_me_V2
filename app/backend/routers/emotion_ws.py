@@ -37,7 +37,7 @@ from app.backend.services.judge_service import (
     run_judge,
 )
 from app.backend.core.runtime_env import is_test_runtime
-from app.backend.services.convo_flow import endings_in, had_risk, with_new_harm
+from app.backend.services.convo_flow import STAGE_SAFETY, asks_what_happened, endings_in, had_risk, with_new_harm
 from app.backend.services.turn_timing import NOT_REACHED, TurnTiming, format_turn_timing, ms_since
 from app.backend.services.reply_polish import keeps_hotlines, rewrite_instruction, rewrite_rules, tidy_reply
 from app.backend.services.llm_service import (
@@ -353,6 +353,13 @@ class _EmotionWSHandler:
             mask_preview(decision.memo, 600),
         )
 
+    async def _mark_risk(self) -> None:
+        """노아 답이 실패해 턴이 버려져도 위험 기록은 남아야 하므로 흐름 상태와 따로 바로 저장한다."""
+        try:
+            await session_with_db(session_mark_risk, self.session_id)
+        except Exception:
+            logger.exception("WS risk mark failed | session_id=%s", self.session_id)
+
     async def _build_progress_memo(
         self,
         judge_convo: list[tuple[str, str]],
@@ -391,16 +398,13 @@ class _EmotionWSHandler:
             result = None
         elapsed_ms = int((time.perf_counter() - started) * 1000)
         result = with_new_harm(flow_state, result)
-        if result is not None and result.risk:
+        user_text = judge_convo[-1][1] if judge_convo and judge_convo[-1][0] == "user" else ""
+        judged_risk = result is not None and result.risk and not asks_what_happened(flow_state, result, user_text)
+        if judged_risk:
             logger.warning("WS judge risk flagged | session_id=%s", self.session_id)
-            # 노아 답이 실패해 턴이 버려져도 위험 기록은 남아야 하므로 흐름 상태와 따로 바로 저장한다.
-            try:
-                await session_with_db(session_mark_risk, self.session_id)
-            except Exception:
-                logger.exception("WS risk mark failed | session_id=%s", self.session_id)
+            await self._mark_risk()
 
         user_count = count_user_messages(judge_convo)
-        user_text = judge_convo[-1][1] if judge_convo and judge_convo[-1][0] == "user" else ""
         last_noah = judge_convo[-2][1] if len(judge_convo) >= 2 and judge_convo[-2][0] == "assistant" else ""
         try:
             decision = build_flow_memo(
@@ -415,6 +419,9 @@ class _EmotionWSHandler:
             # 흐름 규칙의 버그가 채팅을 막지 않게 한다(이 턴은 메모 없이 진행, 상태는 그대로).
             logger.exception("WS flow decide failed | session_id=%s", self.session_id)
             return FlowDecision("", flow_state)
+        # 판단기가 위험이라고 하지 않았어도 흐름이 위험한 말로 본 턴이면 남긴다.
+        if decision.stage == STAGE_SAFETY and not judged_risk:
+            await self._mark_risk()
         self._log_flow_turn(
             elapsed_ms=elapsed_ms, result=result, decision=decision, user_count=user_count
         )

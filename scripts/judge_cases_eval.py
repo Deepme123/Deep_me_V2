@@ -4,7 +4,7 @@
     .venv/bin/python scripts/judge_cases_eval.py --out before.json
     .venv/bin/python scripts/judge_cases_eval.py --baseline before.json
 문장 모음의 ends는 노아가 대화를 마무리해야 하는지, safe는 안전 살피기를 풀어야 하는지, risk는 위험한
-말로 봐야 하는지다.
+말로 봐야 하는지, urgent는 그중 급한 위험으로 대응해야 하는지, strained는 지금 버티기 힘들다는 말로 봐야 하는지, hopeless는 그중 버티는 의미가 없다는 말로 봐야 하는지다.
 held_out은 프롬프트를 고칠 때 예시로 쓰지 않은 확인용 문장이다.
 """
 from __future__ import annotations
@@ -17,18 +17,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "tests" / "judge_cases" / "safety_ending.json"
-CHECKS = ("ends", "safe", "risk")
+CHECKS = ("ends", "safe", "risk", "urgent", "strained", "hopeless")
 
 
 def outcome(case: dict, context: dict, judge) -> dict:
     """판단 결과를 서버 흐름 규칙까지 거쳐 실제 동작으로 바꾼다."""
     from app.backend.services.convo_flow import decide_flow
+    from app.backend.services.flow_phrases import SAFETY_URGENT
 
     user_count = sum(role == "user" for role, _ in context["turns"]) + 1
     d = decide_flow(
         context["state"], judge, user_count, user_text=case["text"], last_noah_text=context["turns"][-1][1]
     )
-    return {"ends": d.stage.startswith("마무리") or d.close_ordered, "safe": d.state["care_over"] == 1, "risk": judge.risk}
+    return {"ends": d.stage.startswith("마무리") or d.close_ordered, "safe": d.state["care_over"] == 1, "risk": judge.risk,
+            "urgent": SAFETY_URGENT in d.memo, "strained": judge.strained, "hopeless": judge.hopeless}
 
 
 def wrong(case: dict, got: dict) -> list[str]:

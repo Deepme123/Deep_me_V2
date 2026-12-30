@@ -81,6 +81,12 @@ def test_parse_urgent_counts_as_risk():
     assert r.risk and r.urgent and r.harmed and r.seeks_ok and r.secured
 
 
+def test_parse_strained_and_hopeless():
+    assert parse_judge_output('{"strained":true}').strained and not parse_judge_output('{"strained":true}').hopeless
+    r = parse_judge_output('{"strained":false,"hopeless":true}')
+    assert r.strained and r.hopeless
+
+
 def test_attach_memo_appends_to_last_user_without_mutating_input():
     conv = [("user", "a"), ("assistant", "b"), ("user", "c")]
     out = attach_memo(conv, "[진행 메모: x]")
@@ -220,7 +226,7 @@ def test_risk_keeps_state_and_gives_only_the_safety_memo():
     risk = JudgeResult(risk=True, ask_item="감정", ask="q", covered=("감정",))
     d = build_flow_memo(st, risk, 6)
     assert d.stage == "안전" and "109" in d.memo and "물어볼 것" not in d.memo
-    assert d.state == normalize_flow_state(st | {"covered": ["감정"], "risk_at": 6})
+    assert d.state == normalize_flow_state(st | {"covered": ["감정"], "risk_at": 6, "care_listens": 1})
 
 
 def test_judge_failure_still_runs_server_rules():
@@ -247,6 +253,8 @@ def test_flow_memo_context_skipped_on_risk_and_close():
     risk = JudgeResult(context="c", risk=True)
     risk_memo = js.build_flow_memo(None, risk, 1, include_context=True).memo
     assert "109" in risk_memo and js.CONTEXT_LABEL not in risk_memo
+    hopeless = JudgeResult(context="c", strained=True, hopeless=True)
+    assert js.CONTEXT_LABEL not in js.build_flow_memo({"living_asked": 1}, hopeless, 2, include_context=True).memo
     end = JudgeResult(context="c", end_ok="예")
     assert js.build_flow_memo(None, end, 1, include_context=True).memo == "[진행 메모: 대화 종료]"
 
