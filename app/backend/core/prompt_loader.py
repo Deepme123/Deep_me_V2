@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 PROMPT_PATH = resolve_resource_path("backend", "system_prompt.txt")
 TASK_PROMPT_PATH = resolve_resource_path("backend", "task_prompt.txt")
 JUDGE_PROMPT_PATH = resolve_resource_path("backend", "judge_prompt.txt")
+CLAUDE_STYLE_PATH = resolve_resource_path("backend", "claude_style.txt")
 
 FALLBACK_PROMPT = (
     "너는 감정 기반 챗봇이야. 사용자의 감정을 존중하고, 공감적 질문을 통해 "
@@ -34,6 +35,11 @@ def get_file_prompt(prompt_type: str) -> str:
     if prompt_type == "judge":
         return read_prompt(JUDGE_PROMPT_PATH, FALLBACK_JUDGE_PROMPT)
     return read_prompt(PROMPT_PATH, FALLBACK_PROMPT)
+
+
+def get_claude_style() -> str:
+    """노아 답을 Claude가 쓸 때만 덧붙이는 말투 지시. 노아 지시문은 OpenAI 모델에 맞춰 다듬은 것이라 따로 둔다."""
+    return read_prompt(CLAUDE_STYLE_PATH, "")
 
 
 def get_db_override(prompt_type: str) -> Optional[str]:

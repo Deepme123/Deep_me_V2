@@ -89,6 +89,7 @@ app/backend/
 │   └── web_test_user.py        # 토큰 없을 때 웹 테스트용 익명/폴백 유저 처리
 └── resources/
     ├── system_prompt.txt        # 감정 대화 시스템 프롬프트(노아). 사용자 메시지 끝 [진행 메모]를 따른다
+    ├── claude_style.txt         # Claude가 노아 답을 쓸 때만 시스템 프롬프트 뒤에 붙는 말투 지시
     ├── judge_prompt.txt         # 판단기 프롬프트. 대화 전체를 보고 JSON을 내며, 서버가 [진행 메모]로 변환
     ├── task_prompt.txt          # 태스크(액티비티) 제안 프롬프트
     └── greeting_messages.txt    # 세션 오픈 시 서버가 먼저 보내는 인사 문구 목록

@@ -78,7 +78,9 @@ class AnthropicProvider(LLMProvider):
     ) -> str:
         resolved = self._resolve_options(options)
         client = self._get_request_client(timeout_sec=resolved.timeout_sec)
-        params = self._build_message_params(messages=messages)
+        params = self._build_message_params(
+            messages=messages, extra_system=options.claude_system if options else None
+        )
         try:
             response = client.messages.create(
                 model=resolved.model,
@@ -101,7 +103,9 @@ class AnthropicProvider(LLMProvider):
     ) -> Iterator[str]:
         resolved = self._resolve_options(options)
         client = self._get_request_client(timeout_sec=resolved.timeout_sec)
-        params = self._build_message_params(messages=messages)
+        params = self._build_message_params(
+            messages=messages, extra_system=options.claude_system if options else None
+        )
 
         try:
             with client.messages.stream(
@@ -213,7 +217,9 @@ class AnthropicProvider(LLMProvider):
             return client.with_options(timeout=timeout_sec)
         return client
 
-    def _build_message_params(self, *, messages: Sequence[LLMMessage]) -> dict[str, Any]:
+    def _build_message_params(
+        self, *, messages: Sequence[LLMMessage], extra_system: str | None = None
+    ) -> dict[str, Any]:
         system_parts: list[str] = []
         conversation: list[dict[str, str]] = []
 
@@ -227,6 +233,8 @@ class AnthropicProvider(LLMProvider):
         if not conversation:
             raise ValueError("Anthropic requests require at least one non-system message.")
 
+        if extra_system:
+            system_parts.append(extra_system)
         params: dict[str, Any] = {"messages": conversation}
         if system_parts:
             params["system"] = "\n\n".join(system_parts)
