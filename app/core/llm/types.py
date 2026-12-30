@@ -29,6 +29,8 @@ class LLMRequestOptions:
     timeout_sec: float | None = None
     # 추론 강도("low"/"medium"/"high" 등). 지원하지 않는 모델에는 보내지 않는다. None이면 LLM_REASONING_EFFORT 환경변수.
     reasoning_effort: str | None = None
+    # Claude로 갈 때만 시스템 지시 끝에 덧붙인다. 다른 회사는 무시한다.
+    claude_system: str | None = None
 
 
 @dataclass(frozen=True)

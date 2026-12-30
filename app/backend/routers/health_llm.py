@@ -25,6 +25,7 @@ def health_llm(
     q: Annotated[Optional[str], Query(max_length=500, description=HEALTHCHECK_QUERY_DESCRIPTION)] = None,
 ):
     text = generate_noa_response(
+        styled=False,
         system_prompt="(healthcheck)",
         task_prompt=None,
         conversation=[("user", q or DEFAULT_PONG_PROMPT)],
@@ -50,6 +51,7 @@ async def health_llm_stream(
     try:
         async for piece in iter_chunks_async(
             stream_noa_response(
+                styled=False,
                 system_prompt="(healthcheck-stream)",
                 task_prompt=None,
                 conversation=[("user", q or DEFAULT_PONG_PROMPT)],
