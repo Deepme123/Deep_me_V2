@@ -24,6 +24,7 @@ class JudgeResult:
     ask: str = ""
     covered: tuple[str, ...] = field(default_factory=tuple)
     wrap: bool = False
+    stop: bool = False  # 이 대화를 끝내겠다고 직접 말함
     risk: bool = False
     safety_done: tuple[str, ...] = field(default_factory=tuple)  # SAFETY_ITEMS 중 이미 묻거나 들은 것
     urgent: bool = False  # 방금 말에 계획·준비·행동처럼 당장 위험한 신호가 새로 나옴(risk에 포함)

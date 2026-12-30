@@ -63,6 +63,12 @@ def test_memo_emoji_only_part():
     assert build_progress_memo(JudgeResult(), add_emoji=True) == "[진행 메모: 이모지 하나]"
 
 
+def test_parse_stop():
+    assert parse_judge_output('{"stop":true}').stop is True
+    assert parse_judge_output('{"stop":"true"}').stop is False
+    assert parse_judge_output("{}").stop is False
+
+
 def test_parse_safety_fields_keeps_known_items_only():
     r = parse_judge_output('{"safety_done":["계획","아무거나",1],"safety_ok":true}')
     assert r.safety_done == ("계획",) and r.safety_ok is True

@@ -91,6 +91,7 @@ def parse_judge_output(text: str) -> Optional[JudgeResult]:
         ask=_s(data.get("ask")),
         covered=_picked(data.get("covered"), CARD_ITEMS),
         wrap=_b(data.get("wrap")),
+        stop=_b(data.get("stop")),
         risk=_b(data.get("risk")) or _b(data.get("urgent")),
         urgent=_b(data.get("urgent")),
         harmed=_b(data.get("harmed")),

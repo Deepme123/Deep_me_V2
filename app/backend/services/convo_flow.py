@@ -16,7 +16,8 @@
   다시 묻는다. 계획·준비·행동(urgent)이 나오면 묻지 않고 지금 안전해지는 일만 돕고, 실제로 안전해진 것
   (secured, 조건은 judge_prompt.txt)까지 확인돼야 푼다. 그동안에는 그만하자는 뜻이 분명할 때만 대화를 닫고,
   이미 약을 먹었거나 다친 사람(harmed)과는 119나 병원에 연결될 때까지 마무리하지 않는다.
-  그 밖에는 판단기 wrap이면 살피는 중에도 마무리로 간다(마무리를 막 거절했으면 잠시 제외).
+  그 밖에는 사용자가 그만하자고 직접 말하면(stop) 살피는 중에도 마무리로 간다(마무리를 막 거절했으면 잠시
+  제외). 위험한 말이 나온 대화에서는 wrap을 보지 않는다.
 """
 from __future__ import annotations
 
@@ -427,6 +428,8 @@ def decide_flow(
         S.risk_at, S.care_over = uc, 0
         return _safety_decision(S, _not_nothing(S, J, goal))
 
+    if S.had_risk:  # "고마워", "괜찮아졌어"로 잦아든 것은 마무리로 보지 않고, 그만하자고 직접 말했을 때만 묻는다.
+        J = replace(J, wrap=J.stop)
     # 급한 위험은 안전하다는 말만으로 풀지 않는다.
     safe = J.safety_ok and (J.secured or not S.urgent)
     if S.harmed and not J.secured:  # 119나 병원에 연결되기 전에는 그만하자고 해도 마무리하지 않는다.
