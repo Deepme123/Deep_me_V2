@@ -78,6 +78,7 @@ class HealthLLMTests(unittest.TestCase):
             captured,
             {
                 "system_prompt": "(healthcheck)",
+                "styled": False,
                 "task_prompt": None,
                 "conversation": [("user", DEFAULT_PONG_PROMPT)],
             },
@@ -121,6 +122,7 @@ class HealthLLMTests(unittest.TestCase):
             captured,
             {
                 "system_prompt": "(healthcheck)",
+                "styled": False,
                 "task_prompt": None,
                 "conversation": [("user", "say hello")],
             },
@@ -143,6 +145,7 @@ class HealthLLMTests(unittest.TestCase):
             captured,
             {
                 "system_prompt": "(healthcheck-stream)",
+                "styled": False,
                 "task_prompt": None,
                 "conversation": [("user", DEFAULT_PONG_PROMPT)],
             },

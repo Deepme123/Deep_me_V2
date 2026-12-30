@@ -259,6 +259,7 @@ LLM_FALLBACK_CHAT_MODEL=
 ```
 
 기본 회사가 실패한 요청을 다른 회사로 한 번 더 보냅니다. 감정대화·판단기·고쳐 쓰기·분석 카드·욕구 카드에 모두 적용됩니다.
+Claude가 노아 답을 쓸 때는 말투 지시(`app/backend/resources/claude_style.txt`)를 시스템 지시 끝에 덧붙입니다. OpenAI로 보내는 요청과 판단기·고쳐 쓰기·카드에는 붙지 않습니다.
 켜면 사용자 대화가 그 회사에도 전달되므로, 운영에서는 개인정보 처리방침을 먼저 확인합니다.
 크레딧 소진·키 오류처럼 회사 전체가 막힌 실패나 연이은 시간 초과면 잠시(`COOLDOWN_SEC`, `app/core/llm/fallback_provider.py`) 기본 회사를 건너뜁니다.
 폴백이 켜지면 기본 회사의 제한 시간은 설정값(`LLM_TIMEOUT_SEC` 등)보다 짧아지고(`PRIMARY_TIME_SHARE`), 남는 시간을 폴백이 씁니다.

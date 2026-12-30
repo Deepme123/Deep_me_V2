@@ -89,11 +89,17 @@ jobs:
 
   migrations:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
 
     services:
       postgres:
-        # Docker Hub 대신 AWS 공개 저장소의 공식 이미지(같은 digest). Docker Hub 인증 실패로 이 job이 막힌 적이 있다(#171).
-        image: public.ecr.aws/docker/library/postgres:16
+        # 공식 이미지를 복사해 둔 것(mirror-postgres.yml). Docker Hub·AWS 공개 저장소에서 바로 받다가 막힌 적이 있다(#171, #218).
+        image: ghcr.io/deepme123/postgres:17
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
         env:
           POSTGRES_USER: deepme
           POSTGRES_PASSWORD: deepme

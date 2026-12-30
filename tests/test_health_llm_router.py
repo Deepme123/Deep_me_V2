@@ -29,6 +29,7 @@ def test_health_llm_calls_generate_with_current_signature(monkeypatch):
         temperature=None,
         max_tokens=800,
         model=None,
+        styled,
     ):
         captured["system_prompt"] = system_prompt
         captured["task_prompt"] = task_prompt
@@ -57,6 +58,7 @@ def test_health_llm_stream_ok_and_contract(monkeypatch):
         temperature=None,
         max_tokens=800,
         model=None,
+        styled,
     ):
         captured["system_prompt"] = system_prompt
         captured["task_prompt"] = task_prompt

@@ -3,7 +3,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import HTTPException, Request, Response, status
-from sqlmodel import Session, select
+from sqlmodel import Session
 
 from app.backend.core.tokens import (
     set_access_cookie as set_access_cookie_on,
@@ -18,6 +18,8 @@ from app.backend.core.tokens import (
 )
 from app.backend.models.refresh_token import RefreshToken
 from app.backend.models.user import User
+from app.backend.services.token_revocation import revoke_refresh_tokens
+from app.core.auth import is_token_revoked
 from app.core.clock import utcnow
 
 
@@ -61,11 +63,20 @@ def refresh_tokens(
         clear_refresh_cookie(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token not recognized")
 
+    user = db.get(User, UUID(sub))
+    if user is None:
+        clear_refresh_cookie(response)
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    # 토큰을 끊는 순간과 로그인이 겹쳐 폐기 목록에서 빠진 리프레시 토큰도 막는다(#223).
+    # 재사용 탐지보다 먼저 본다. 뒤에 두면 끊긴 옛 토큰이 새로 로그인한 기기의 토큰까지 폐기시킨다.
+    if is_token_revoked(user, payload.get("iat")):
+        clear_refresh_cookie(response)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token revoked")
+
     # Reuse detection: anything already revoked or replaced is invalid and revokes all for this user.
     if rt_row.revoked_at is not None or rt_row.replaced_by is not None:
-        for row in db.exec(select(RefreshToken).where(RefreshToken.user_id == rt_row.user_id)):
-            if row.revoked_at is None:
-                row.revoked_at = utcnow()
+        revoke_refresh_tokens(db, rt_row.user_id)
         db.commit()
         clear_refresh_cookie(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token reused")
@@ -74,11 +85,6 @@ def refresh_tokens(
     if rt_row.token_hash != sha256_hex(rt):
         clear_refresh_cookie(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token tampered")
-
-    user = db.get(User, UUID(sub))
-    if user is None:
-        clear_refresh_cookie(response)
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
     # Rotate tokens
     new_access = create_access_token(user.user_id)

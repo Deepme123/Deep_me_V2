@@ -7,7 +7,7 @@
 | 항목 | 버전 |
 |------|------|
 | Python | 3.13(운영·CI·테스트 서버와 같음. 레포 루트 `.python-version`은 두지 않음(`.gitignore`로 막음 — Render 운영 시절 Render가 운영 버전으로 읽었기 때문)) |
-| PostgreSQL | 16(`docker compose`의 개발 DB, CI·Oracle 테스트 서버와 같음) |
+| PostgreSQL | 17(`docker compose`의 개발 DB, CI·운영과 같음. Oracle 테스트 서버는 16) |
 | Docker | 개발 DB 실행용 |
 | Flutter SDK | 3.0+ (프론트엔드, `frontend/` 별도 레포 — FRONTEND.md 참조) |
 
@@ -50,7 +50,7 @@ SECURE_COOKIE=false
 ### 2.4 DB 생성 및 마이그레이션
 
 ```bash
-# 개발용 Postgres 16 실행(DB deepme가 만들어져 있다. 데이터는 볼륨 deepme-dev-db에 남고, 지우려면 docker compose down -v)
+# 개발용 Postgres 17 실행(DB deepme가 만들어져 있다. 데이터는 볼륨 deepme-dev-db-17에 남고, 지우려면 docker compose down -v)
 docker compose up -d --wait db
 
 # 마이그레이션 적용
@@ -242,6 +242,14 @@ LLM 정상 동작 확인:
 ```bash
 curl http://localhost:8000/health/llm
 ```
+
+판단기 프롬프트(`app/backend/resources/judge_prompt.txt`)나 모델을 바꿀 때는 문장 모음을 전후로 돌려 문장마다 틀린 횟수를 비교합니다.
+실제 LLM을 부르므로(기본 문장마다 8번) CI에서는 돌리지 않습니다. 같은 프롬프트도 돌릴 때마다 횟수가 달라지니, 차이가 작으면 다시 재 봅니다.
+```bash
+.venv/bin/python scripts/judge_cases_eval.py --out before.json       # 바꾸기 전
+.venv/bin/python scripts/judge_cases_eval.py --baseline before.json  # 바꾼 뒤
+```
+새로 찾은 오판은 지어낸 문장으로 바꿔 `tests/judge_cases/safety_ending.json`에 추가합니다(사용자 대화 원문은 넣지 않음).
 
 ---
 

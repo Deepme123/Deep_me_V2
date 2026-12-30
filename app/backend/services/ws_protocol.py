@@ -96,6 +96,11 @@ def decode_user_id_from_token(token: str | None) -> UUID | None:
         return None
 
 
+def token_issued_at(token: str | None) -> int | None:
+    payload = decode_access_token(token) if token else None
+    return payload.get("iat") if payload else None
+
+
 # 타입 없이 키워드만 보내도 해당 메시지로 인정하는 타입들
 _BARE_KEYWORD_TYPES = frozenset(
     {MSG_PING, MSG_OPEN, MSG_CLOSE, MSG_CONFIRM_CLOSE, MSG_CANCEL_CLOSE}

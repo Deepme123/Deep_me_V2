@@ -11,6 +11,8 @@ class User(SQLModel, table=True):
     email: str = Field(index=True, unique=True)
     created_at: datetime = Field(default_factory=utcnow)
     deletion_requested_at: Optional[datetime] = None
+    # 이 시각 전에 발급된 토큰은 무효(#223). 비어 있으면 막지 않는다.
+    tokens_valid_after: Optional[datetime] = None
     __tablename__ = "user"
 
 

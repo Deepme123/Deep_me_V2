@@ -37,7 +37,7 @@ from app.backend.services.judge_service import (
     run_judge,
 )
 from app.backend.core.runtime_env import is_test_runtime
-from app.backend.services.convo_flow import endings_in, had_risk, with_new_harm
+from app.backend.services.convo_flow import STAGE_SAFETY, asks_what_happened, endings_in, had_risk, with_new_harm
 from app.backend.services.turn_timing import NOT_REACHED, TurnTiming, format_turn_timing, ms_since
 from app.backend.services.reply_polish import keeps_hotlines, rewrite_instruction, rewrite_rules, tidy_reply
 from app.backend.services.llm_service import (
@@ -59,6 +59,7 @@ from app.backend.services.ws_protocol import (
     cookie_origin_rejected as protocol_cookie_origin_rejected,
     extract_resume_session_id as protocol_extract_resume_session_id,
     resolve_ws_token as protocol_resolve_ws_token,
+    token_issued_at as protocol_token_issued_at,
     ws_recv_safe as protocol_ws_recv_safe,
 )
 from app.backend.services.ws_post_actions import (
@@ -98,7 +99,7 @@ from app.backend.services.ws_utils import (
     safe_str,
 )
 from app.backend.services.web_test_user import resolve_emotion_user_id
-from app.core.auth import is_active_user
+from app.core.auth import is_active_user, is_token_revoked
 from app.backend.core.prompt_loader import get_judge_prompt, get_system_prompt, get_task_prompt
 from app.backend.services.convo_policy import is_activity_turn  # noqa: F401 — test patch point
 from app.backend.services.close_policy import (
@@ -214,6 +215,7 @@ class _EmotionWSHandler:
         # None이면 액티비티를 이미 제안했는지 DB에서 확인한다(이어 붙인 세션). 새 세션은 제안한 적이 없다.
         self.activity_fired: bool | None = False
         self.auth_user_id = None
+        self.token_issued_at: int | None = None
         self.outbound: OutboundWSChannel | None = None
         self.send_task: asyncio.Task | None = None
 
@@ -353,6 +355,13 @@ class _EmotionWSHandler:
             mask_preview(decision.memo, 600),
         )
 
+    async def _mark_risk(self) -> None:
+        """노아 답이 실패해 턴이 버려져도 위험 기록은 남아야 하므로 흐름 상태와 따로 바로 저장한다."""
+        try:
+            await session_with_db(session_mark_risk, self.session_id)
+        except Exception:
+            logger.exception("WS risk mark failed | session_id=%s", self.session_id)
+
     async def _build_progress_memo(
         self,
         judge_convo: list[tuple[str, str]],
@@ -391,16 +400,13 @@ class _EmotionWSHandler:
             result = None
         elapsed_ms = int((time.perf_counter() - started) * 1000)
         result = with_new_harm(flow_state, result)
-        if result is not None and result.risk:
+        user_text = judge_convo[-1][1] if judge_convo and judge_convo[-1][0] == "user" else ""
+        judged_risk = result is not None and result.risk and not asks_what_happened(flow_state, result, user_text)
+        if judged_risk:
             logger.warning("WS judge risk flagged | session_id=%s", self.session_id)
-            # 노아 답이 실패해 턴이 버려져도 위험 기록은 남아야 하므로 흐름 상태와 따로 바로 저장한다.
-            try:
-                await session_with_db(session_mark_risk, self.session_id)
-            except Exception:
-                logger.exception("WS risk mark failed | session_id=%s", self.session_id)
+            await self._mark_risk()
 
         user_count = count_user_messages(judge_convo)
-        user_text = judge_convo[-1][1] if judge_convo and judge_convo[-1][0] == "user" else ""
         last_noah = judge_convo[-2][1] if len(judge_convo) >= 2 and judge_convo[-2][0] == "assistant" else ""
         try:
             decision = build_flow_memo(
@@ -415,6 +421,9 @@ class _EmotionWSHandler:
             # 흐름 규칙의 버그가 채팅을 막지 않게 한다(이 턴은 메모 없이 진행, 상태는 그대로).
             logger.exception("WS flow decide failed | session_id=%s", self.session_id)
             return FlowDecision("", flow_state)
+        # 판단기가 위험이라고 하지 않았어도 흐름이 위험한 말로 본 턴이면 남긴다.
+        if decision.stage == STAGE_SAFETY and not judged_risk:
+            await self._mark_risk()
         self._log_flow_turn(
             elapsed_ms=elapsed_ms, result=result, decision=decision, user_count=user_count
         )
@@ -779,6 +788,35 @@ class _EmotionWSHandler:
                 self.session_id,
             )
 
+    # ── 계정·토큰 확인 ─────────────────────────────────────────────────
+
+    async def _close_if_account_rejected(self) -> bool:
+        """계정이 없거나, 탈퇴를 예약했거나(#191), 토큰이 끊겼으면(#223) 4401로 닫고 True."""
+        from app.backend.models.user import User
+
+        def _account_state(db):
+            user = db.get(User, self.auth_user_id)
+            if is_token_revoked(user, self.token_issued_at):
+                return "token_revoked"
+            return "active" if is_active_user(user) else ("missing" if user is None else "deletion_requested")
+
+        state = await session_with_db(_account_state)
+        if state == "active":
+            return False
+        logger.warning("WS user not active | user_id=%s state=%s", self.auth_user_id, state)
+        await self.close_ws(code=4401, reason="token_revoked" if state == "token_revoked" else "user_not_found")
+        return True
+
+    async def _rejected_mid_conversation(self) -> bool:
+        """연결된 뒤 끊긴 토큰·탈퇴한 계정을 다음 메시지에서 막는다. 조회가 실패하면 대화를 이어 간다."""
+        if not self.auth_user_id:
+            return False
+        try:
+            return await self._close_if_account_rejected()
+        except Exception as e:
+            logger.warning("WS account check failed | %s", safe_str(e))
+            return False
+
     # ── 연결 직후 인증된 사용자 기준으로 세션 자동 오픈 ──────────────────
 
     async def bootstrap_open_if_possible(self) -> bool:
@@ -787,17 +825,8 @@ class _EmotionWSHandler:
             if not uid:
                 return False
 
-            # 계정 확인: 없거나 탈퇴를 예약했으면 중단(#191). accept 뒤라 앱이 4401을 받아 로그인 화면으로 간다.
-            from app.backend.models.user import User
-
-            def _account_state(db):
-                user = db.get(User, uid)
-                return "active" if is_active_user(user) else ("missing" if user is None else "deletion_requested")
-
-            account_state = await session_with_db(_account_state)
-            if account_state != "active":
-                logger.warning("bootstrap: user not active | user_id=%s state=%s", uid, account_state)
-                await self.websocket.close(code=4401, reason="user_not_found")
+            # accept 뒤에 확인해야 앱이 4401을 받아 로그인 화면으로 간다.
+            if await self._close_if_account_rejected():
                 return False
 
             # 앱은 백그라운드 복귀·연결 끊김 뒤 다시 연결할 때 기존 세션 ID를 쿼리로 보낸다. 새로 만들면
@@ -839,6 +868,9 @@ class _EmotionWSHandler:
         if typ == MSG_PING:
             await self.guard_send({"type": MSG_PONG})
             return False
+
+        if await self._rejected_mid_conversation():
+            return True
 
         # ── 세션 열기
         if typ == MSG_OPEN:
@@ -922,6 +954,7 @@ class _EmotionWSHandler:
             await websocket.close(code=4403, reason="origin_not_allowed")
             return
         self.auth_user_id = protocol_decode_user_id_from_token(raw_token)
+        self.token_issued_at = protocol_token_issued_at(raw_token)
         if raw_token and not self.auth_user_id:
             await websocket.close(code=4401, reason="invalid_token")
             return

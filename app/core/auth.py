@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request, status
@@ -37,6 +38,22 @@ def is_active_user(user: User | None) -> bool:
     return user is not None and user.deletion_requested_at is None
 
 
+def is_token_revoked(user: User | None, issued_at: int | None) -> bool:
+    """이 토큰(발급 시각 `iat`)이 사용자의 토큰을 끊기 전에 발급된 것인가(#223)."""
+    if user is None or user.tokens_valid_after is None:
+        return False
+    if issued_at is None:
+        return True
+    return datetime.fromtimestamp(issued_at, timezone.utc).replace(tzinfo=None) < user.tokens_valid_after
+
+
+def _find_user(db: Session, user_id: str) -> User | None:
+    try:
+        return db.get(User, UUID(user_id))
+    except ValueError:
+        return None
+
+
 def require_active_user(db: Session, user_id: str | UUID) -> None:
     try:
         uid = UUID(str(user_id))
@@ -50,8 +67,12 @@ def require_active_user(db: Session, user_id: str | UUID) -> None:
         )
 
 
-def get_token_user(request: Request, token: str | None = Depends(oauth2_optional_scheme)):
-    """토큰만 확인하는 인증(계정 상태는 보지 않음). 탈퇴 요청(`DELETE /me`)처럼 탈퇴 예약·삭제된 계정도
+def get_token_user(
+    request: Request,
+    token: str | None = Depends(oauth2_optional_scheme),
+    db: Session = Depends(get_session),
+):
+    """토큰만 확인하는 인증(끊긴 토큰은 거르지만 계정 상태는 보지 않음). 탈퇴 요청(`DELETE /me`)처럼 탈퇴 예약·삭제된 계정도
     받아야 하는 경로만 쓴다. 나머지는 [get_current_user].
 
     헤더가 없어도 쿠키를 볼 수 있게 선택형 스킴으로 받는다. 엄격형(auto_error)은 헤더가 없으면
@@ -62,7 +83,7 @@ def get_token_user(request: Request, token: str | None = Depends(oauth2_optional
         raise HTTPException(status_code=401, detail="인증 정보가 없습니다")
 
     payload = decode_access_token(jwt_token)
-    if payload is None or "sub" not in payload:
+    if payload is None or "sub" not in payload or is_token_revoked(_find_user(db, payload["sub"]), payload.get("iat")):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="유효하지 않은 인증 정보입니다",
@@ -81,7 +102,9 @@ def get_current_user(
 
 
 def get_current_user_optional(
-    request: Request, token: str | None = Depends(oauth2_optional_scheme)
+    request: Request,
+    token: str | None = Depends(oauth2_optional_scheme),
+    db: Session = Depends(get_session),
 ):
     """Lenient auth dependency; returns sub when valid, else None."""
     jwt_token = _extract_jwt(request, token)
@@ -89,6 +112,6 @@ def get_current_user_optional(
         return None
 
     payload = decode_access_token(jwt_token)
-    if payload is None or "sub" not in payload:
+    if payload is None or "sub" not in payload or is_token_revoked(_find_user(db, payload["sub"]), payload.get("iat")):
         return None
     return payload["sub"]

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from collections.abc import Generator
 from typing import Optional
 
+from app.backend.core.prompt_loader import get_claude_style
 from app.core.llm import (
     LLMMessage,
     LLMRequestOptions,
@@ -53,11 +54,13 @@ def _build_request_options(
     temperature: Optional[float],
     max_tokens: Optional[int],
     model: Optional[str],
+    styled: bool,
 ) -> LLMRequestOptions:
     return LLMRequestOptions(
         model=model,
         temperature=temperature,
         max_tokens=max_tokens,
+        claude_system=get_claude_style() if styled else None,
     )
 
 
@@ -78,6 +81,7 @@ def stream_noa_response(
     temperature: Optional[float] = None,
     max_tokens: Optional[int] = 800,
     model: Optional[str] = None,
+    styled: bool = True,
 ) -> Generator[str, None, None]:
     provider = get_backend_provider()
     messages = _build_messages(system_prompt, task_prompt, conversation)
@@ -85,6 +89,7 @@ def stream_noa_response(
         temperature=temperature,
         max_tokens=max_tokens,
         model=model,
+        styled=styled,
     )
     logger.debug("LLM stream request prepared | messages=%s model=%s", len(messages), model)
     yield from provider.stream_text(messages=messages, options=options)
@@ -98,6 +103,7 @@ def generate_noa_response(
     temperature: Optional[float] = None,
     max_tokens: Optional[int] = 800,
     model: Optional[str] = None,
+    styled: bool = True,
 ) -> str:
     provider = get_backend_provider()
     messages = _build_messages(system_prompt, task_prompt, conversation)
@@ -105,6 +111,7 @@ def generate_noa_response(
         temperature=temperature,
         max_tokens=max_tokens,
         model=model,
+        styled=styled,
     )
     logger.debug("LLM text request prepared | messages=%s model=%s", len(messages), model)
     return provider.generate_text(messages=messages, options=options)

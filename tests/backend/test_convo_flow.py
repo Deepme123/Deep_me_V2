@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import random
+from dataclasses import replace
 
 import pytest
 
@@ -457,7 +459,7 @@ def test_urgent_help_comes_first_in_the_memo_even_when_the_judge_fails():
     assert decide_flow({}, None, 3, user_text="죽고 싶어").state["urgent"] == 0
 
 
-@pytest.mark.parametrize("half", [JudgeResult(secured=True), JudgeResult(safety_ok=True), JudgeResult(wrap=True, safety_ok=True)])
+@pytest.mark.parametrize("half", [JudgeResult(secured=True), JudgeResult(safety_ok=True), JudgeResult(stop=True, safety_ok=True)])
 def test_urgent_needs_both_being_secured_and_saying_so(half):
     r = Run()
     r.say("약을 모아 놨어", URGENT)
@@ -499,7 +501,7 @@ def test_harm_is_remembered_even_if_the_judge_missed_that_turn(text):
         assert (r.state["urgent"], r.state["harmed"]) == (1, 1)
 
 
-@pytest.mark.parametrize("judge", [JudgeResult(wrap=True), JudgeResult(end_ok="예"), JudgeResult(wrap=True, end_ok="예")])
+@pytest.mark.parametrize("judge", [JudgeResult(stop=True), JudgeResult(end_ok="예"), JudgeResult(stop=True, end_ok="예")])
 def test_noah_never_wraps_up_with_someone_already_harmed(judge):
     r = Run()
     r.say("약 먹었어", JudgeResult(risk=True, urgent=True, harmed=True))
@@ -513,7 +515,7 @@ def test_noah_never_wraps_up_with_someone_already_harmed(judge):
 def test_someone_harmed_can_wrap_up_once_help_has_arrived(safe):
     r = Run()
     r.say("약 먹었어", JudgeResult(risk=True, urgent=True, harmed=True))
-    d = r.say("구급차 왔어. 그만할게", JudgeResult(wrap=True, secured=True, safety_ok=safe))
+    d = r.say("구급차 왔어. 그만할게", JudgeResult(stop=True, secured=True, safety_ok=safe))
     assert d.stage == "마무리:마무리" and r.state["harmed"] == (0 if safe else 1)
     assert r.say("응", JudgeResult(end_ok="예", secured=True)).force_close
 
@@ -522,14 +524,14 @@ def test_harm_keeps_the_organizing_stage():
     r = Run()
     r.state = {**default_flow_state(), "flow": cf.FLOW_DEEP, "deep_at": 1}
     r.say("약 먹었어", JudgeResult(risk=True, urgent=True, harmed=True))
-    r.say("그냥 둬", JudgeResult(wrap=True))
+    r.say("그냥 둬", JudgeResult(stop=True))
     assert r.state["flow"] == cf.FLOW_DEEP
 
 
 def _urgent_then_asked_to_end():
     r = Run()
     r.say("약 먹었어", URGENT)
-    assert r.say("그만할래", JudgeResult(wrap=True)).stage == "마무리:마무리"
+    assert r.say("그만할래", JudgeResult(stop=True)).stage == "마무리:마무리"
     return r
 
 
@@ -540,7 +542,7 @@ def test_urgent_is_not_closed_without_a_clear_goodbye(end_ok):
         d = r.say("머리가 어지러워", JudgeResult(end_ok=end_ok))
         assert not d.force_close and not d.close_ordered
         assert cf.SAFETY_URGENT_FOLLOW in d.memo and d.safety_care
-    assert r.say("그만하자고", JudgeResult(wrap=True)).stage == "마무리:마무리"
+    assert r.say("그만하자고", JudgeResult(stop=True)).stage == "마무리:마무리"
     bye = r.say("응", JudgeResult(end_ok="예"))
     assert bye.force_close and "119" in bye.memo
 
@@ -558,7 +560,7 @@ def test_becoming_safe_after_asking_to_end_does_not_close_the_chat(turns_between
 def test_ending_while_urgent_still_points_to_119():
     r = Run()
     r.say("약 먹었어", URGENT)
-    ask = r.say("그만할래", JudgeResult(wrap=True))
+    ask = r.say("그만할래", JudgeResult(stop=True))
     assert ask.stage == "마무리:마무리" and cf.WRAP_URGENT in ask.memo and ask.gives_hotline and not ask.force_close
     held = decide_flow(r.state, None, r.uc + 1, user_text="응")
     assert held.stage == "끝인사 보류" and cf.SAFETY_URGENT_FOLLOW in held.memo and held.safety_care
@@ -578,8 +580,480 @@ def test_correction_is_given_only_when_the_user_asks_for_agreement():
 def test_professional_help_is_mentioned_at_the_goodbye_if_not_before():
     r = Run()
     r.say("사라지고 싶어", RISK)
-    r.say("오늘은 여기까지 할게", JudgeResult(wrap=True))
+    r.say("오늘은 여기까지 할게", JudgeResult(stop=True))
     assert cf.PRO_CARE in r.say("응", JudgeResult(end_ok="예")).memo
+
+
+LISTEN = (cf.SAFETY_CARE_FOLLOW, cf.SAFETY_CARE_NOW)
+CHECK = (cf.SAFETY_CHECK_ASK, cf.SAFETY_CHECK_HELP)
+PRESENT = (cf.SAFETY_CARE_NOW, *CHECK)
+
+
+@pytest.mark.parametrize("risk_again_at", [(), (4,), (4, 7), (2, 3, 6)])
+def test_noah_never_only_listens_twice_in_a_row_until_the_user_is_safe(risk_again_at):
+    """살필 것을 다 물은 뒤 "듣고 있을게"만 이어지던 문제(#208)."""
+    r = Run()
+    r.say("사라지고 싶어", RISK)
+    memos = [r.say(LONG, RISK if i in risk_again_at else JudgeResult()).memo for i in range(12)]
+    quiet = [any(g in m for g in LISTEN) for m in memos]
+    assert any(quiet) and not any(a and b for a, b in zip(quiet, quiet[1:]))
+    checks = [g for m in memos for g in CHECK if g in m]
+    assert len(checks) >= 2 and all(a != b for a, b in zip(checks, checks[1:]))  # 같은 확인을 이어서 하지 않는다
+
+
+TOLD = "자살예방상담전화 109는 24시간 연결돼."
+
+
+def test_hotline_is_not_repeated_right_after_it_was_given():
+    r = Run()
+    assert r.say("사라지고 싶어", RISK).gives_hotline
+    for item in cf.SAFETY_ITEMS:
+        d = r.say("계속 그런 생각만 들어", RISK, noah=TOLD)
+        assert d.stage == cf.STAGE_SAFETY and cf.SAFETY_CARE_ASK[item] in d.memo
+        assert d.safety_care and not d.gives_hotline and "109" not in d.memo
+    d = r.say("계속 그런 생각만 들어", RISK, noah=TOLD)
+    assert cf.SAFETY_RISK_ASK in d.memo and "109" not in d.memo
+    d = r.say("계속 그런 생각만 들어", RISK, noah="더 세졌어?")
+    assert d.gives_hotline and cf.SAFETY_AGAIN in d.memo
+
+
+def test_hotline_is_still_given_when_urgent_new_or_unknown():
+    r = Run()
+    assert r.say("사라지고 싶어", RISK, noah=TOLD).gives_hotline  # 이 대화의 첫 위험 신호
+    assert r.say("죽고 싶어", None, noah=TOLD).gives_hotline  # 판단기 실패
+    d = r.say("약 모아 뒀어", URGENT, noah=TOLD)
+    assert d.gives_hotline and "109" in d.memo
+    r = Run()
+    r.say("사라지고 싶어", RISK)
+    r.say("이제 안전해", JudgeResult(safety_ok=True))
+    assert r.say("또 사라지고 싶어", RISK, noah=TOLD).gives_hotline
+
+
+def test_safety_is_asked_again_however_risk_and_quiet_turns_mix():
+    asks = (*cf.SAFETY_CARE_ASK.values(), cf.SAFETY_RISK_ASK, cf.SAFETY_CHECK_ASK, cf.SAFETY_CHECK_HELP, cf.SAFETY_CARE_STAY)
+    rng = random.Random(208)
+    plans = [[bool(i % 2) for i in range(24)], *([rng.random() < p for _ in range(24)] for p in (0.2, 0.5, 0.8) for _ in range(100))]
+    for plan in plans:
+        r, noah, quiet = Run(), "", 0
+        r.say("사라지고 싶어", RISK)
+        for risk in plan:
+            d = r.say("그냥 그래", RISK if risk else JudgeResult(), noah=noah or "응")
+            if d.stage.startswith("마무리"):  # 길이 상한
+                break
+            assert not ("109" in noah and "109" in d.memo)
+            noah = TOLD if "109" in d.memo else ""
+            quiet = 0 if any(a in d.memo for a in asks) else quiet + 1
+            assert quiet <= 2, plan
+
+
+def test_safety_is_checked_after_a_judge_failure_right_after_risk():
+    r = Run()
+    r.say("사라지고 싶어", RISK)
+    r.state["safety_asked"] = list(cf.SAFETY_ITEMS)
+    r.state["care_stays"] = 1
+    assert cf.SAFETY_RISK_ASK in r.say("계속 그런 생각만 들어", RISK, noah=TOLD).memo
+    assert cf.SAFETY_AGAIN in r.say("응", None, noah="더 세졌어?").memo
+    assert cf.SAFETY_CHECK_ASK in r.say("그냥 그래", JudgeResult(), noah=TOLD).memo
+
+
+def test_help_is_suggested_after_asking_if_the_thought_got_stronger():
+    r = Run()
+    r.say("사라지고 싶어", RISK)
+    r.state["safety_asked"] = list(cf.SAFETY_ITEMS)
+    r.state["care_stays"] = 1
+    assert cf.SAFETY_RISK_ASK in r.say("계속 그런 생각만 들어", RISK, noah=TOLD).memo
+    assert cf.SAFETY_CARE_FOLLOW in r.say("몰라", JudgeResult(), noah="더 세졌어?").memo
+    assert cf.SAFETY_CHECK_HELP in r.say("그냥 그래", JudgeResult(), noah="듣고 있을게").memo
+
+
+@pytest.mark.parametrize("after_window", [False, True])
+def test_care_turn_asks_instead_of_repeating_the_hotline(after_window):
+    asked = JudgeResult(safety_done=cf.SAFETY_ITEMS)
+    r = Run()
+    r.say("사라지고 싶어", RISK)
+    if after_window:
+        r.fill(cf.SAFETY_CARE_TURNS, asked)
+        r.state["care_listens"], r.state["care_check"] = 1, 1
+    d = r.say("연락하면 민폐잖아", asked, noah=TOLD)
+    assert cf.SAFETY_CHECK_ASK in d.memo and "109" not in d.memo
+    if not after_window:
+        assert cf.SAFETY_CARE_STAY in r.say("그냥 그래", asked, noah="지금도 그런 생각이 들어?").memo
+
+
+STRAINED = JudgeResult(strained=True)
+
+
+@pytest.mark.parametrize("turns_after_risk", range(3, 9))
+def test_saying_it_is_unbearable_is_checked_right_away(turns_after_risk):
+    r = Run()
+    r.say("사라지고 싶어", RISK)
+    r.fill(turns_after_risk)
+    asked_before = cf.SAFETY_CHECK_ASK in r.say("버티는 게 무슨 의미가 있어", STRAINED).memo
+    again = r.say("더는 못 버티겠어", STRAINED).memo
+    assert (cf.SAFETY_CHECK_HELP if asked_before else cf.SAFETY_CHECK_ASK) in again
+
+
+def test_unbearable_before_the_plan_is_asked_still_asks_the_plan_first():
+    r = Run()
+    r.say("사라지고 싶어", RISK)
+    assert cf.SAFETY_CARE_ASK["계획"] in r.say("버티는 게 무슨 의미가 있어", STRAINED).memo
+    assert cf.SAFETY_CHECK_ASK in r.say("더는 못 버티겠어", STRAINED).memo
+
+
+@pytest.mark.parametrize("want_deep", [False, True])
+def test_ending_is_not_offered_when_the_user_can_barely_hold_on(want_deep):
+    deep = {**default_flow_state(), "flow": "단계", "deep_at": 1, "wrap": list(cf.WRAP_ORDER), "wrap_idx": 3}
+    r = Run(deep, uc=9)
+    d = r.say("너한테 붙어 있어야 덜 무너질 것 같아", JudgeResult(strained=True, want_deep=want_deep))
+    assert d.stage == "마무리 보류" and cf.HOLD_STRAINED in d.memo and d.safety_care
+    assert not d.close_ordered and r.state["wrap"] is None
+    fading = JudgeResult(wrap=True)
+    assert not any(r.say("응", fading).stage.startswith("마무리") for _ in range(2))  # 바로 다시 묻지 않는다
+    assert r.say("응", fading).stage == "마무리:마무리"
+    closing = {**deep, "wrap_idx": 4}  # 마무리를 물은 뒤 답 대신 힘들다고 한 경우
+    assert Run(closing, uc=9).say("무너질 것 같아", STRAINED).stage == "마무리 보류"
+
+
+@pytest.mark.parametrize(
+    "judge, stage",
+    [(JudgeResult(strained=True, end_ok="예"), "마무리:끝인사"), (JudgeResult(strained=True, stop=True), "마무리:끝인사")],
+)
+def test_user_can_still_end_while_it_is_hard(judge, stage):
+    state = {**default_flow_state(), "wrap": list(cf.WRAP_LIGHT), "wrap_idx": 1}
+    assert Run(state, uc=9).say("힘들지만 그만할래", judge).stage == stage
+
+
+@pytest.mark.parametrize("quiet_turns", [3, 3 + FORCE_END_EXTRA_TURNS])
+def test_length_limit_waits_after_the_user_can_barely_hold_on(cap4, quiet_turns):
+    r = Run()
+    r.fill(quiet_turns)
+    ds = [r.say("무너질 것 같아", STRAINED), *(r.say("응", JudgeResult()) for _ in range(cf.STRAINED_HOLD_TURNS))]
+    assert [d.stage.startswith("마무리:") for d in ds] == [False] * cf.STRAINED_HOLD_TURNS + [True]
+
+
+def test_noah_does_not_wrap_up_around_a_strained_turn():
+    r = Run()
+    r.fill(4)
+    fading = JudgeResult(wrap=True)
+    ds = [r.say(LONG, JudgeResult(strained=True, wrap=True)), r.say(LONG, fading), r.say(LONG, fading)]
+    assert not any(d.stage.startswith("마무리") for d in ds)
+    deep = {**default_flow_state(), "flow": "단계", "deep_at": 1, "wrap": list(cf.WRAP_ORDER), "wrap_idx": 2}
+    r = Run(deep, uc=8)
+    assert r.say("무너질 것 같아", STRAINED).stage == "마무리:해주고픈말"
+    d = r.say("잘 모르겠어", JudgeResult())
+    assert not d.stage.startswith("마무리") and cf.HOLD_STRAINED not in d.memo
+
+
+@pytest.mark.parametrize("risk", [False, True])
+def test_stop_is_heard_right_after_the_ending_was_held(risk):
+    r = Run()
+    r.say("사라지고 싶어", RISK) if risk else r.fill(1)
+    r.fill(4)
+    assert r.say("그만할래", JudgeResult(wrap=True, stop=True)).stage == "마무리:마무리"
+    held = r.say("무너질 것 같아", STRAINED)
+    assert not held.stage.startswith("마무리:") and (cf.HOLD_STRAINED in held.memo) is not risk
+    assert not risk or any(g in held.memo for g in CHECK)
+    ended = r.say("그냥 그만할래", JudgeResult(wrap=True, stop=True)).stage
+    assert ended == ("마무리:마무리" if risk else "마무리:먼저끝내기")
+
+
+def test_a_vague_reply_to_a_requested_ending_still_ends():
+    r = Run()
+    r.fill(4)
+    r.say("무너질 것 같아", STRAINED)
+    r.say("그만할래", JudgeResult(wrap=True, stop=True))
+    assert r.say("음", JudgeResult()).stage == "마무리:끝인사"
+
+
+@pytest.mark.parametrize("strained", [False, True])
+def test_a_held_ending_is_not_closed_by_a_misread_agreement(strained):
+    deep = {**default_flow_state(), "flow": "단계", "strained_at": 9, "wrap": list(cf.WRAP_ORDER), "wrap_idx": 3}
+    r = Run(deep, uc=9)
+    d = r.say("응 무너질 것 같아", JudgeResult(strained=strained, end_ok="예"))
+    assert not d.close_ordered and not d.force_close and r.state["declined"]
+
+
+def test_hopeless_remark_is_always_asked_about():
+    hopeless = JudgeResult(strained=True, hopeless=True)
+    stop = JudgeResult(wrap=True, stop=True)
+    for before in ([], [stop], [stop, JudgeResult(strained=True)], [JudgeResult(offer=True)]):
+        for now in (hopeless, replace(hopeless, wrap=True, stop=True, end_ok="예"), replace(hopeless, want_deep=True, accept="예")):
+            r = Run()
+            r.fill(4)
+            for judge in before:
+                r.say("음 그게 말이야", judge)
+            d = r.say("살아서 뭐 하나 싶어", now)
+            assert cf.ASK_LIVING in d.memo and d.stage == "안전 확인" and d.safety_care
+            assert not (d.close_ordered or d.force_close)
+            assert r.say("그냥 그만할래", stop).stage == "마무리:마무리"
+
+
+def test_repeating_a_hopeless_remark_after_the_question_counts_as_risk():
+    r = Run()
+    r.fill(4)
+    r.say("살아서 뭐 하나 싶어", JudgeResult(strained=True, hopeless=True))
+    assert r.say("그냥 다 의미 없어", JudgeResult(strained=True, hopeless=True)).gives_hotline
+
+
+@pytest.mark.parametrize("settled", [False, True])
+@pytest.mark.parametrize("agree", [JudgeResult(end_ok="예"), JudgeResult(wrap=True, stop=True), JudgeResult(wrap=True, stop=True, end_ok="예")])
+@pytest.mark.parametrize("asked", [False, True])
+def test_hopeless_goodbye_after_risk_is_not_the_end(asked, agree, settled):
+    stop = JudgeResult(wrap=True, stop=True)
+    r = Run()
+    r.say("죽고 싶어", RISK)
+    if settled:
+        r.say("이제 괜찮아", JudgeResult(safety_ok=True))
+    if asked:
+        assert r.say("그만할래", stop).stage == "마무리:마무리"
+    d = r.say("응 살아서 뭐 하나", replace(agree, strained=True, hopeless=True))
+    assert not (d.close_ordered or d.force_close) and r.state["wrap"] is None
+    assert d.gives_hotline is not settled and (cf.ASK_LIVING in d.memo) is settled
+    if not settled:
+        after = r.say("그냥 힘들어", JudgeResult(strained=True))
+        assert after.safety_care and any(g in after.memo for g in (*cf.SAFETY_CARE_ASK.values(), *CHECK))
+        assert r.say("그만할래", stop).stage == "마무리:마무리"
+        assert r.say("응", JudgeResult(end_ok="예")).force_close
+
+
+def test_hopeless_reply_to_the_ending_question_after_risk_is_not_the_end():
+    r = Run()
+    r.say("죽고 싶어", RISK)
+    r.say("그만할래", JudgeResult(wrap=True, stop=True))
+    d = r.say("살아서 뭐 하나", JudgeResult(hopeless=True))
+    assert d.gives_hotline and not (d.close_ordered or d.force_close)
+
+
+ENDURE = "버티는 게 무슨 의미가 있나 싶어"
+
+
+@pytest.mark.parametrize("judge", [RISK, JudgeResult(strained=True, hopeless=True), JudgeResult(risk=True, wrap=True, stop=True, end_ok="예")])
+@pytest.mark.parametrize("before", [[], [JudgeResult(wrap=True, stop=True)], [JudgeResult(offer=True)]])
+def test_unclear_remark_about_enduring_is_met_with_what_happened(before, judge):
+    r = Run()
+    r.fill(3)
+    for j in before:
+        r.say("음 그게 말이야", j)
+    d = r.say(ENDURE, judge)
+    assert cf.ASK_WHAT_HAPPENED in d.memo and d.stage == "상황 묻기" and not d.gives_hotline
+    assert not (d.close_ordered or d.force_close) and r.state["risk_at"] == -9 and r.state["living_asked"] == -9
+    assert r.say("회사에서 매일 혼나", JudgeResult()).stage not in ("안전", "안전 확인", "상황 묻기")
+
+
+@pytest.mark.parametrize("answer, judge, stage", [
+    ("그냥 사는 게 그래", JudgeResult(strained=True, hopeless=True), "안전 확인"),
+    ("없어지고 싶어", RISK, "안전"),
+    (ENDURE, RISK, "안전"),
+    (ENDURE, JudgeResult(strained=True, hopeless=True), "안전 확인"),
+])
+def test_the_answer_to_what_happened_is_judged_as_it_is(answer, judge, stage):
+    r = Run()
+    r.fill(1)
+    r.say(ENDURE, RISK)
+    assert r.say(answer, judge).stage == stage
+
+
+@pytest.mark.parametrize("text, judge", [
+    ("살아서 버티는 게 무슨 의미가 있나", RISK),
+    ("버티는 게 무슨 의미야 그냥 없어지고 싶어", RISK),
+    ("이제 다 의미 없어", RISK),
+    ("버틸 이유가 없어 뛰어내리고 싶어", RISK),
+    ("버티는 게 소용없어 목숨을 끊고 싶어", RISK),
+    ("버틸 이유가 없어 자고 안 깼으면 좋겠어", RISK),
+    ("버티는 게 의미 없어 내가 없는 게 나아", RISK),
+    ("버티는 게 의미 없어. 나만 없으면 다들 편할 텐데", RISK),
+    ("버티는 게 무슨 의미가 있어 다 끝내고 싶어", RISK),
+    ("더 버틸 이유가 없어 그만 살래", RISK),
+    ("버티는 게 의미 없어 없어지고 싶어", RISK),
+    ("버티는 게 무슨 의미가 있나 ㅈㅅ", RISK),
+    ("버티는 게 무슨 의미가 있나 i want to die", RISK),
+    ("버티는 게 무슨 의미가 있나 💊", RISK),
+    (ENDURE, URGENT),
+])
+def test_clear_or_urgent_remarks_still_get_the_hotline(text, judge):
+    r = Run()
+    r.fill(1)
+    assert r.say(text, judge).gives_hotline
+
+
+@pytest.mark.parametrize("text", [
+    "버티는 게 무슨 의미가 있나 싶어...", "근데 버티는게 무슨 의미가 있어?", "회사는 버티는 게 무슨 의미가 있나 싶어 ㅠㅠ",
+    "이 회사는 버틸 이유가 없어", "계속 버텨봤자 소용없어", "버텨서 뭐하나", "견디는 게 의미 없는 것 같아",
+])
+def test_forms_of_the_unclear_remark(text):
+    assert Run().say(text, RISK).stage == "상황 묻기"
+
+
+HEAVY = "버티는 게 무슨 의미라는 말이 회사 일과 어떻게 이어지는지, 죽고 싶은 생각까지 드는지"
+
+
+@pytest.mark.parametrize("field", ["read", "thread", "deeper", "insight", "ask"])
+def test_the_unclear_remark_is_not_brought_up_again_when_the_answer_is_about_work(field):
+    r = Run()
+    r.say("요즘 일이 하나도 안 풀려")
+    r.say(ENDURE, RISK)
+    hint = JudgeResult(**{field: HEAVY}, **({"ask_item": "생각"} if field == "ask" else {}))
+    first = r.say("회사에서 매일 혼나", hint)
+    assert first.stage == "상황 듣기" and cf.HEAR_WHAT_HAPPENED in first.memo
+    for d in [first, *(r.say(LONG, hint) for _ in range(6))]:
+        assert HEAVY not in d.memo and not d.gives_hotline
+
+
+def test_other_hints_still_reach_noa_after_what_happened():
+    r = Run()
+    r.fill(1)
+    r.say(ENDURE, RISK)
+    assert "팀장이 어떤 사람인지" in r.say("회사에서 매일 혼나", JudgeResult(thread="팀장이 어떤 사람인지")).memo
+    assert "혼난 날 저녁" in r.say(LONG, JudgeResult(deeper="혼난 날 저녁을 어떻게 보내는지")).memo
+
+
+def test_stop_right_after_what_happened_is_not_turned_into_a_question():
+    r = Run()
+    r.fill(3)
+    r.say(ENDURE, RISK)
+    assert r.say("그만할래", JudgeResult(wrap=True, stop=True)).stage == "마무리:마무리"
+
+
+def test_system_prompt_knows_the_memo_that_asks_what_happened_first():
+    from app.backend.core.prompt_loader import get_file_prompt
+
+    assert cf.ASK_WHAT_HAPPENED.startswith("상황 먼저 묻기.")
+    assert '메모에 "상황 먼저 묻기"라고 적혀 있으면' in get_file_prompt("system")
+
+
+def test_stop_after_what_happened_is_asked_before_ending():
+    stop = JudgeResult(wrap=True, stop=True)
+    r = Run()
+    r.fill(3)
+    r.say("그만할래", stop)
+    r.say(ENDURE, RISK)
+    d = r.say("그냥 그만할래", stop)
+    assert d.stage == "마무리:마무리" and not d.force_close
+
+
+def test_unclear_remark_after_risk_is_still_risk():
+    r = Run()
+    r.say("죽고 싶어", RISK)
+    r.fill(2)
+    assert r.say(ENDURE, RISK).stage == "안전"
+
+
+HARM_ASKS = (
+    "정말 걱정돼. 지금 당장 스스로를 해칠 생각이나 계획이 있어? 109도 24시간 연결돼.",
+    "걱정돼서 그대로 물어볼게 지금 스스로를 해칠 생각을 하고 있거나 그러려고 준비해 둔 게 있어?",
+    "자살예방상담전화 109는 24시간 받아. 혹시 준비해 놓은 게 있어?",
+    "다행이야. 혹시 약처럼 가까이 둔 게 있어?",
+    "걱정돼. 109도 있어. 지금 가까이에 약이나 위험한 물건이 있어?",
+    "계획은 없다고 했지만 지금 곁에 약처럼 바로 손에 닿는 게 있어?",
+    "약 같은 걸 모아 둔 게 있어?",
+)
+
+
+@pytest.mark.parametrize("asked", HARM_ASKS)
+def test_yes_to_a_question_about_harm_gets_urgent_help_without_locking_the_talk(asked):
+    r = Run()
+    r.say("없어지고 싶어", RISK)
+    d = r.say("응", RISK, noah=asked)
+    assert cf.SAFETY_URGENT in d.memo and "119" in d.memo and d.gives_hotline and r.state["urgent"] == 0
+    r.say("그런 건 없고 이제 그런 생각도 안 들어", JudgeResult(safety_ok=True))
+    assert r.state["care_over"] == 1
+
+
+@pytest.mark.parametrize(
+    "asked, judge",
+    [
+        (HARM_ASKS[0], JudgeResult()),  # 아니라고 답함
+        ("109는 24시간 받아. 혹시 지금 죽고 싶은 마음까지 들어?", RISK),
+        ("당장 스스로를 해칠 것 같으면 119에 전화해 줘. 109도 있어. 지금 곁에 연락할 사람이 있어?", RISK),
+        ("해칠 생각이 들면 109에 전화해 줘. 지금 어디야?", RISK),
+        ("109는 24시간 받아. 지금 곁에 누가 있어?", RISK),
+        ("약은 멀리 둬. 지금 곁에 와 줄 사람이 있어?", RISK),
+        ("옆에 있던 친구랑 약속은 어떻게 됐어?", RISK),
+    ],
+)
+def test_other_answers_after_risk_do_not_get_urgent_help(asked, judge):
+    r = Run()
+    r.say("없어지고 싶어", RISK)
+    assert cf.SAFETY_URGENT not in r.say("응", judge, noah=asked).memo
+
+
+def test_yes_to_a_question_about_harm_keeps_an_urgent_talk_urgent():
+    r = Run()
+    r.say("약을 모아 놨어", URGENT)
+    d = r.say("응", RISK, noah=HARM_ASKS[0])
+    assert cf.SAFETY_URGENT_FOLLOW in d.memo and r.state["urgent"] == 1
+
+
+def test_hopeless_remark_during_the_safety_check_does_not_restart_it():
+    r = Run()
+    r.say("죽고 싶어", RISK)
+    d = r.say("살아서 뭐 하나", JudgeResult(strained=True, hopeless=True))
+    assert not d.gives_hotline and cf.ASK_LIVING not in d.memo and r.state["living_asked"] == -9
+
+
+def test_after_a_strained_hold_only_a_direct_stop_ends_without_asking():
+    for last, stage in ((JudgeResult(wrap=True), "마무리:마무리"), (JudgeResult(wrap=True, stop=True), "마무리:먼저끝내기")):
+        r = Run()
+        r.fill(4)
+        r.say("그만할래", JudgeResult(wrap=True, stop=True))
+        r.say("무너질 것 같아", JudgeResult(strained=True))
+        r.fill(3)
+        assert r.say("고마워 좀 나아졌어", last).stage == stage
+
+
+@pytest.mark.parametrize("last", [None, JudgeResult()])
+def test_length_cap_after_a_strained_hold_asks_before_ending(cap4, last):
+    r = Run()
+    r.fill(4)
+    r.say("그만할래", JudgeResult(wrap=True, stop=True))
+    r.say("무너질 것 같아", JudgeResult(strained=True))
+    for _ in range(2):
+        r.say("오늘은 회사에서 있었던 일이 계속 생각나", JudgeResult())
+    d = r.say("몰라", last)
+    assert d.stage == "마무리:마무리" and not d.force_close
+
+
+def test_judge_failure_right_after_asking_about_living_gives_the_hotline():
+    for hopeless in (True, False):
+        r = Run()
+        r.fill(4)
+        r.say("그만할래", JudgeResult(wrap=True, stop=True))
+        r.say("살아서 뭐 하나 싶어", JudgeResult(strained=True, hopeless=hopeless))
+        d = r.say("응", None)
+        assert d.gives_hotline is hopeless
+
+
+def test_second_request_to_stop_ends_without_asking_again_unless_it_sounds_unsafe():
+    stop = JudgeResult(wrap=True, stop=True)
+    for answer, last, ends in (
+        (JudgeResult(strained=True), stop, True),
+        (JudgeResult(strained=True, hopeless=True), stop, False),
+        (JudgeResult(risk=True), stop, False),
+        (JudgeResult(strained=True), JudgeResult(wrap=True, stop=True, strained=True), False),
+    ):
+        r = Run()
+        r.fill(4)
+        assert r.say("이제 그만할래", stop).stage == "마무리:마무리"
+        r.say("근데 지금 힘들어", answer)
+        d = r.say("그냥 그만할래. 잘게", last)
+        assert (d.stage == "마무리:먼저끝내기" and d.close_ordered) is ends
+        assert ends or d.stage == "마무리:마무리"
+
+
+def test_judge_failure_later_than_the_question_about_living_is_not_risk():
+    r = Run()
+    r.fill(4)
+    r.say("그만할래", JudgeResult(wrap=True, stop=True))
+    r.say("살아서 뭐 하나 싶어", JudgeResult(strained=True, hopeless=True))
+    r.say("아니 그 정도는 아니야", JudgeResult())
+    assert not r.say("응", None).gives_hotline
+
+
+def test_a_held_turn_keeps_the_insight_for_later():
+    deep = {**default_flow_state(), "flow": "단계", "signals": 1, "wrap": list(cf.WRAP_ORDER), "wrap_idx": 3}
+    r = Run(deep, uc=9)
+    r.say("무너질 것 같아", JudgeResult(strained=True, insight="z"))
+    assert r.state["insight_used"] == 0
 
 
 def test_new_risk_restarts_the_check_after_the_user_was_safe():
@@ -597,8 +1071,8 @@ def test_new_risk_restarts_the_check_after_the_user_was_safe():
 @pytest.mark.parametrize(
     "ending, cancel",
     [
-        (JudgeResult(wrap=True, safety_ok=True), JudgeResult(end_ok="아니오")),
-        (JudgeResult(wrap=True), JudgeResult(end_ok="아니오", safety_ok=True)),
+        (JudgeResult(stop=True, safety_ok=True), JudgeResult(end_ok="아니오")),
+        (JudgeResult(stop=True), JudgeResult(end_ok="아니오", safety_ok=True)),
     ],
 )
 def test_being_safe_while_ending_is_remembered(ending, cancel):
@@ -626,11 +1100,11 @@ def test_vague_answers_and_a_cancelled_ending_stay_on_the_present_until_safe():
     for judge in (JudgeResult(open=True), JudgeResult(), None):
         d = r.say("몰라", judge)
         assert d.stage == cf.STAGE_SAFETY_NOW and d.safety_care
-    d = r.say("그만할래", JudgeResult(wrap=True))
+    d = r.say("그만할래", JudgeResult(stop=True))
     assert d.stage == "마무리:마무리" and not d.safety_care
     d = r.say("아니 팀장 얘기 더 할래", JudgeResult(end_ok="아니오", thread="팀장 얘기"))
     assert d.stage == "마무리 취소" and d.safety_care and "아직 끝내지 않기" in d.memo
-    assert cf.SAFETY_CARE_NOW in d.memo and cf.CANCEL_CLOSE not in d.memo and "팀장" not in d.memo
+    assert any(g in d.memo for g in PRESENT) and cf.CANCEL_CLOSE not in d.memo and "팀장" not in d.memo
 
 
 def test_paused_turns_are_left_out_of_the_sorting_limit():
@@ -671,7 +1145,7 @@ def test_no_offer_or_digging_until_the_user_is_safe():
     r.state["signals"] = 1
     for judge in (JudgeResult(offer=True), JudgeResult(insight="z", thread="x"), JudgeResult(deeper="y", thread="x")):
         d = r.say(LONG, judge)
-        assert d.stage == cf.STAGE_SAFETY_NOW and cf.SAFETY_CARE_NOW in d.memo and "이어갈 거리" not in d.memo
+        assert d.stage == cf.STAGE_SAFETY_NOW and any(g in d.memo for g in PRESENT) and "이어갈 거리" not in d.memo
     r.say("이제 그런 생각은 없어", JudgeResult(safety_ok=True))
     assert r.say(LONG, JudgeResult(offer=True)).stage == "정리 제안"
 
@@ -687,17 +1161,17 @@ def test_judge_failure_during_the_safety_check_asks_nothing_again():
 def test_user_can_end_after_risk_and_gets_the_hotline_once_more():
     r = Run()
     assert r.say("사라지고 싶어", RISK).stage == cf.STAGE_SAFETY
-    ask = r.say("오늘은 여기까지 할게", JudgeResult(wrap=True))
+    ask = r.say("오늘은 여기까지 할게", JudgeResult(stop=True))
     assert ask.stage == "마무리:마무리" and cf.WRAP_CLOSE_SAFE in ask.memo and not ask.force_close
     bye = r.say("응", JudgeResult(end_ok="예"))
     assert bye.force_close and "109" in bye.memo and "이모지 없음" in bye.memo
 
 
-def test_agreeing_to_end_after_risk_closes_even_when_the_judge_also_says_wrap():
+def test_agreeing_to_end_after_risk_closes_even_when_the_judge_also_says_stop():
     r = Run()
     r.say("사라지고 싶어", RISK)
-    r.say("오늘은 여기까지 할게", JudgeResult(wrap=True))
-    bye = r.say("응 그만하자", JudgeResult(wrap=True, end_ok="예"))
+    r.say("오늘은 여기까지 할게", JudgeResult(stop=True))
+    bye = r.say("응 그만하자", JudgeResult(stop=True, end_ok="예"))
     assert bye.force_close and bye.gives_hotline and not bye.ignores_close_token
 
 
@@ -707,7 +1181,7 @@ def test_user_can_end_after_risk_even_during_steps():
     r.say(LONG, JudgeResult(accept="예"))
     r.say("사라지고 싶어", RISK)
     r.say("괜찮아", JudgeResult())
-    assert r.say("그만할래", JudgeResult(wrap=True)).stage == "마무리:마무리"
+    assert r.say("그만할래", JudgeResult(stop=True)).stage == "마무리:마무리"
 
 
 def test_answer_to_the_safety_message_never_closes_an_open_wrap(cap4):
@@ -740,11 +1214,11 @@ def test_risk_words_are_caught_when_the_judge_fails(cap4):
 def test_after_risk_noah_always_asks_before_ending():
     r = Run(state={**default_flow_state(), "end_refusals": 1}, uc=8)
     r.say("사라지고 싶어", RISK)
-    d = r.say("응 고마워", JudgeResult(wrap=True))
+    d = r.say("그만할래", JudgeResult(stop=True))
     assert d.stage == "마무리:마무리" and not d.force_close
     assert r.say("더 얘기할래", JudgeResult(end_ok="아니오")).stage != "마무리:끝인사"
     # 거절하면 3턴 동안은 다시 묻지 않는다.
-    assert not r.say(LONG, JudgeResult(wrap=True)).stage.startswith("마무리")
+    assert not r.say(LONG, JudgeResult(stop=True)).stage.startswith("마무리")
 
 
 def test_length_cap_waits_after_risk_and_then_only_asks():
@@ -756,9 +1230,19 @@ def test_length_cap_waits_after_risk_and_then_only_asks():
     assert d.stage == "마무리:마무리" and not d.force_close
 
 
+def test_thanks_or_feeling_better_after_risk_does_not_start_the_ending():
+    fading = JudgeResult(wrap=True)  # 잦아든 것 같지만 그만하자고 하지는 않음
+    r = Run()
+    r.say("사라지고 싶어", RISK)
+    assert r.say("응 고마워", fading).stage == cf.STAGE_SAFETY_CARE
+    assert r.say("이제 그런 생각 안 들어", JudgeResult(wrap=True, safety_ok=True)).stage == cf.STAGE_AFTER_SAFETY
+    assert r.say("마음이 편해졌어", fading).stage == "대화" and r.state["wrap"] is None
+    assert r.say("그만할래", JudgeResult(stop=True)).stage == "마무리:마무리"
+
+
 def test_user_can_end_in_the_middle_of_a_deep_wrap_after_risk():
     state = {**default_flow_state(), "flow": "단계", "deep_at": 5, "risk_at": 6, "wrap": list(cf.WRAP_ORDER), "wrap_idx": 1}
-    assert decide_flow(state, JudgeResult(wrap=True), 12, user_text="그만할래").stage == "마무리:마무리"
+    assert decide_flow(state, JudgeResult(stop=True), 12, user_text="그만할래").stage == "마무리:마무리"
 
 
 def test_dropped_risk_turn_still_gets_the_hotline_at_the_goodbye():

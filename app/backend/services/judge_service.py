@@ -18,6 +18,7 @@ from typing import Any, Iterable, Optional
 from app.core.llm import LLMMessage, LLMRequestOptions
 from app.core.llm.providers import get_judge_provider
 from app.backend.services.convo_flow import (  # noqa: F401  (ws/테스트가 여기서 가져다 쓴다)
+    STAGE_SAFETY,
     FLOW_DEEP,
     FLOW_DEEP_MAX_TURNS,
     FLOW_DONE,
@@ -91,9 +92,12 @@ def parse_judge_output(text: str) -> Optional[JudgeResult]:
         ask=_s(data.get("ask")),
         covered=_picked(data.get("covered"), CARD_ITEMS),
         wrap=_b(data.get("wrap")),
+        stop=_b(data.get("stop")),
         risk=_b(data.get("risk")) or _b(data.get("urgent")),
         urgent=_b(data.get("urgent")),
         harmed=_b(data.get("harmed")),
+        strained=_b(data.get("strained")) or _b(data.get("hopeless")),
+        hopeless=_b(data.get("hopeless")),
         seeks_ok=_b(data.get("seeks_ok")),
         safety_done=_picked(data.get("safety_done"), SAFETY_ITEMS),
         secured=_b(data.get("secured")),
@@ -245,7 +249,7 @@ def build_flow_memo(
     decision = decide_flow(
         state, result, user_count, user_text=user_text, last_noah_text=last_noah_text
     )
-    if not include_context or result is None or result.risk or decision.close_ordered:
+    if not include_context or result is None or decision.stage == STAGE_SAFETY or decision.close_ordered:
         return decision
     if not result.context:
         return decision

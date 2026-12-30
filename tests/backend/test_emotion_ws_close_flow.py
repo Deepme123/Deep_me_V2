@@ -57,7 +57,7 @@ class FakeDB:
     def get(self, model, pk):
         model_name = getattr(model, "__name__", "")
         if model_name == "User":
-            return SimpleNamespace(user_id=pk, deletion_requested_at=None)
+            return SimpleNamespace(user_id=pk, deletion_requested_at=None, tokens_valid_after=None)
         if model_name == "EmotionSession":
             session = self.store.session
             if session and session.session_id == pk:
@@ -998,6 +998,54 @@ def test_harm_learned_a_turn_late_marks_the_session_as_risk(ws_harness, monkeypa
         _send_message_and_collect(ws, "어지러워", _TURN)
 
     assert len(marked) == 1
+
+
+@pytest.mark.parametrize(
+    "judge, living_asked, marks",
+    [
+        ({"strained": True, "hopeless": True}, 1, 1),  # 살고 싶지 않은지 물은 다음 말
+        (None, 1, 1),  # 판단기 실패
+        ({"risk": True}, 1, 1),
+        ({"strained": True, "hopeless": True}, -9, 0),  # 이제 살고 싶지 않은지 묻는 턴
+        ({}, 1, 0),
+    ],
+)
+def test_turn_the_flow_treats_as_risk_marks_the_session(ws_harness, monkeypatch, judge, living_asked, marks):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [1]
+    store.flow_state = {"flow": "자유", "living_asked": living_asked}
+    _enable_judge(monkeypatch, None if judge is None else JudgeResult(**judge))
+    _capture_stream(monkeypatch, "걱정돼. 109에 전화해 줘.")
+    seen_counts, marked = [], []
+    real = emotion_ws.build_flow_memo
+    monkeypatch.setattr(
+        emotion_ws, "build_flow_memo", lambda st, r, _uc, **kw: seen_counts.append(_uc) or real(st, r, 2, **kw)
+    )
+    monkeypatch.setattr(emotion_ws, "session_mark_risk", lambda _db, session_id: marked.append(session_id))
+
+    with _open_ws(client) as ws:
+        _send_message_and_collect(ws, "그냥 다 의미 없어", _TURN)
+
+    assert len(seen_counts) == 1 and len(marked) == marks
+
+
+@pytest.mark.parametrize("said, marks", [("버티는 게 무슨 의미가 있나 싶어", 0), ("그냥 없어지고 싶어", 1)])
+def test_unclear_remark_about_enduring_does_not_mark_the_session(ws_harness, monkeypatch, said, marks):
+    from app.backend.services.judge_service import JudgeResult
+
+    store, client = ws_harness
+    store.current_steps = [1]
+    _enable_judge(monkeypatch, JudgeResult(risk=True))
+    _capture_stream(monkeypatch, "요즘 무슨 일 있었어?")
+    marked = []
+    monkeypatch.setattr(emotion_ws, "session_mark_risk", lambda _db, session_id: marked.append(session_id))
+
+    with _open_ws(client) as ws:
+        _send_message_and_collect(ws, said, _TURN)
+
+    assert len(marked) == marks
 
 
 def test_goodbye_with_the_hotline_is_not_rewritten(ws_harness, monkeypatch):
