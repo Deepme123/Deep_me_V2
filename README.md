@@ -13,7 +13,7 @@
 
 | 항목 | 사항 |
 |------|------|
-| **Backend** | Python FastAPI + SQLModel + PostgreSQL + Alembic(Python 3.13 — 로컬·CI·테스트 서버·운영 공통. Postgres는 로컬·CI·테스트 16, 운영 17) |
+| **Backend** | Python FastAPI + SQLModel + PostgreSQL + Alembic(Python 3.13 — 로컬·CI·테스트 서버·운영 공통. Postgres는 로컬·CI·운영 17, 테스트 서버 16) |
 | **LLM** | OpenAI / Anthropic Claude (`LLM_PROVIDER`로 전환). 모델은 `LLM_MODEL`, 없으면 코드 기본값 `gpt-6-luna`(`app/core/llm_settings.py`). OpenAI 응답 실패 시 예비 모델 `LLM_BACKUP_MODELS`(없으면 `DEFAULT_LLM_BACKUP_MODELS` = `gpt-6-luna,gpt-5.4-mini-2026-03-17`, OpenAI 프로바이더만) |
 | **Auth** | Google OAuth 2.0 + JWT (Access/Refresh Token 이중 구조) |
 | **Frontend** | Flutter 앱·웹(별도 레포, [docs/handover/FRONTEND.md](docs/handover/FRONTEND.md)) |
@@ -58,7 +58,7 @@ Deep_me_V2/
 - Python 3.13(운영·CI·Oracle 테스트 서버와 같은 버전)
   - 레포 루트에 `.python-version`을 두지 않는다(`.gitignore`로 막음). Render 운영 시절 Render가 그 파일로 운영 Python 버전을 바꿨기 때문이다
 - uv(권장) 또는 pip
-- Docker(개발용 Postgres 16, `docker-compose.yml`)
+- Docker(개발용 Postgres 17, `docker-compose.yml`)
 - 루트 `.env` 파일
 
 Python 의존성은 `requirements.txt` 에 정리되어 있습니다.
@@ -92,7 +92,7 @@ JWT_SECRET_KEY=your-strong-secret-key
 ### 3단계: 데이터베이스
 
 ```bash
-# 개발용 Postgres 16 실행(데이터는 볼륨 deepme-dev-db에 남는다. 지우려면 docker compose down -v)
+# 개발용 Postgres 17 실행(데이터는 볼륨 deepme-dev-db-17에 남는다. 지우려면 docker compose down -v)
 docker compose up -d --wait db
 
 # DB 마이그레이션 (새로운 DB)
